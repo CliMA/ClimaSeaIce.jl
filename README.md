@@ -49,4 +49,4 @@ Example scripts are available in [`examples/`](https://github.com/CliMA/ClimaSea
 
 If you use ClimaSeaIce.jl in research, teaching, or derived software, please cite the Zenodo record:
 
-> Silvestri, S. et al. (2026). *CliMA/ClimaSeaIce.jl: v0.7.5* (v0.7.5). Zenodo. <https://doi.org/10.5281/zenodo.16143708>
+> Silvestri, S. et al. (2026). *CliMA/ClimaSeaIce.jl: v0.7.6* (v0.7.6). Zenodo. <https://doi.org/10.5281/zenodo.16143708>
