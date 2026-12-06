@@ -13,6 +13,10 @@ designed to cover two useful subcases with the same field and solver machinery:
 - evolving-salinity mushy thermodynamics, constructed with
   [`evolving_salinity_mushy_thermodynamics`](@ref).
 
+Unlike the zero-layer [slab model](thermodynamics.md), the column stores heat in its interior. The
+[slab versus layered thermodynamics](../literated/slab_versus_layered_thermodynamics.md) example shows the
+difference this makes when the surface cools suddenly.
+
 The derivation follows the local theory note
 `A_hierarchy_of_thermodynamic_sea_ice_models.pdf`: volume-averaged sea ice is
 treated as a mixture of solid ice and liquid brine in microscopic thermal
