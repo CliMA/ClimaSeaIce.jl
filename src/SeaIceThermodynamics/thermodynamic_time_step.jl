@@ -163,20 +163,15 @@ end
     bottom_bc = ice_thermodynamics.heat_boundary_conditions.bottom
     @inbounds Si = model_fields.S[i, j, 1]
 
-    Tb = bottom_temperature(i, j, grid, bottom_bc, liquidus)
+    Tb = bottom_temperature(i, j, grid, bottom_bc, phase_transitions, model_fields)
     Tm = melting_temperature(liquidus, Si)
 
     # Snow surface solve using the combined snow+ice conductive flux with a
-    # resistors in series formulation: F = (Tb - Tu) / (hs/ks + hi/ki).
-    ks = snow_thermodynamics.internal_heat_flux.conductivity
-    ki = ice_thermodynamics.internal_heat_flux.conductivity
-    combined_flux = IceSnowConductiveFlux(ks, ki, ice_thermodynamics.internal_heat_flux.itd_shape)
+    # resistors in series formulation: F = (Tb - Tu) / (Rs + Ri).
+    combined_flux = IceSnowConductiveFlux(snow_thermodynamics.internal_heat_flux, ice_thermodynamics.internal_heat_flux)
 
     # Column internal heat flux
-    Qic = internal_flux_function(combined_flux, liquidus, bottom_bc)
-
-    # Ice-only flux wrapper for the ice-interior evaluation at Tsi.
-    Qii = internal_flux_function(ice_thermodynamics.internal_heat_flux, liquidus, bottom_bc)
+    Qic = internal_flux_function(combined_flux, phase_transitions, bottom_bc)
 
     snow_top_bc = snow_thermodynamics.heat_boundary_conditions.top
     Tu = snow_thermodynamics.top_surface_temperature
@@ -200,7 +195,7 @@ end
 
     # Tsi = Tb + (Tus - Tb) * Ri / (Rs + Ri)
     # When hs = 0: Tsi = Tus (snow layer has zero resistance)
-    Tsi = interface_temperature(i, j, grid, combined_flux, bottom_bc, liquidus, Tus, model_fields)
+    Tsi = interface_temperature(i, j, grid, combined_flux, bottom_bc, phase_transitions, Tus, model_fields)
 
     # Store Tsi as the ice top surface temperature
     @inbounds ice_thermodynamics.top_surface_temperature[i, j, 1] = Tsi
@@ -258,12 +253,9 @@ end
     # Pass the cached Qbi scalar (not the closure) so the bottom-flux closure is evaluated exactly once per step
     Quiᵉᶠᶠ = Qui + Qs * ℵtmp
     ∂t_𝓋 = ice_melt_freeze_tendency(i, j, 1, grid,
-                                    ice_thermodynamics,
                                     phase_transitions,
                                     sea_ice_density,
-                                    Qii,
                                     Tsi,
-                                    ice_thickness, ice_consolidation_thickness,
                                     Quiᵉᶠᶠ, Qbi,
                                     clock, model_fields)
 

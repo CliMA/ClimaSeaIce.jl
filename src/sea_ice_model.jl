@@ -236,9 +236,9 @@ function SeaIceModel(grid;
             if isnothing(snow_thermodynamics) && ice_thermodynamics isa SlabThermodynamics &&
                ice_thermodynamics.heat_boundary_conditions.top isa PrescribedTemperature
                 # Default: external top flux is in equilibrium with internal fluxes.
-                # Build a FluxFunction wrapper using the model's shared liquidus.
+                # Build a FluxFunction wrapper using the model's shared phase transitions.
                 top_heat_flux = internal_flux_function(ice_thermodynamics.internal_heat_flux,
-                                                       phase_transitions.liquidus,
+                                                       phase_transitions,
                                                        ice_thermodynamics.heat_boundary_conditions.bottom)
             else
                 # Default: no external top surface flux
@@ -353,6 +353,9 @@ Oceananigans.TimeSteppers.reset!(::SIM) = nothing
 snow_fields(::Nothing) = NamedTuple()
 snow_fields(hs) = (; hs)
 
+snow_fields(::Nothing, ρs) = NamedTuple()
+snow_fields(hs, ρs) = (; hs, ρs)
+
 component_fields(component) = fields(component)
 component_fields(::Nothing) = NamedTuple()
 
@@ -364,7 +367,7 @@ component_prognostic_fields(model, ::Nothing) = NamedTuple()
 Oceananigans.fields(model::SIM) = merge((; h  = model.ice_thickness,
                                            ℵ  = model.ice_concentration,
                                            ρi = model.sea_ice_density),
-                                        snow_fields(model.snow_thickness),
+                                        snow_fields(model.snow_thickness, model.snow_density),
                                         model.tracers,
                                         model.velocities,
                                         component_fields(model.ice_thermodynamics),
@@ -378,6 +381,8 @@ Oceananigans.prognostic_fields(model::SIM) = merge((; h  = model.ice_thickness,
 
 function Oceananigans.TimeSteppers.update_state!(model::SIM, callbacks=[])
 
+    update_model_field_time_series!(model, model.clock)
+
     foreach(prognostic_fields(model)) do field
         mask_immersed_field_xy!(field, k=size(model.grid, 3))
         fill_halo_regions!(field, model.clock, fields(model))
@@ -388,15 +393,14 @@ function Oceananigans.TimeSteppers.update_state!(model::SIM, callbacks=[])
     mask_immersed_field_xy!(model.mass_fluxes.thermodynamics.snow,  k=Nz)
     mask_immersed_field_xy!(model.mass_fluxes.intercepted_snowfall, k=Nz)
 
-    update_model_field_time_series!(model, model.clock)
-
     return nothing
 end
 
 function Oceananigans.Models.update_model_field_time_series!(model::SIM, clock::Clock)
     time = Time(clock.time)
 
-    possible_fts = (model.tracers, model.external_heat_fluxes, model.snowfall, model.dynamics)
+    possible_fts = (model.velocities, model.ice_thickness, model.ice_concentration,
+                    model.tracers, model.external_heat_fluxes, model.snowfall, model.dynamics)
     time_series_tuple = extract_field_time_series(possible_fts)
     time_series_tuple = flattened_unique_values(time_series_tuple)
 
