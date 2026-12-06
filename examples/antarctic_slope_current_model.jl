@@ -264,16 +264,21 @@ function compute_fluxes!()
 end
 
 # Ice enters through the southern sponge, where thickness and concentration relax to 1 m and full
-# cover, and the velocity relaxes to the free-drift inflow used by [Si2022](@citet): ``-0.14`` m s⁻¹
-# along the slope and ``0.11`` m s⁻¹ offshore. The
-# northern sponge relaxes thickness and concentration too, removing the ice that converges there.
+# cover. Closer to the coast, the ice velocity is also nudged toward the free-drift inflow used by
+# [Si2022](@citet): ``-0.14`` m s⁻¹ along the slope and ``0.11`` m s⁻¹ offshore. The compact ice
+# resists the nudge, so the ice actually drifts offshore much more slowly than this. The velocity
+# sponge is half as wide as the thickness sponge, so the ice it pushes offshore converges where
+# thickness is still restored, rather than piling up just beyond the sponge. The northern sponge
+# relaxes thickness and concentration too, removing the ice that converges there.
+
+ice_velocity_sponge(y) = max(0, 1 - y / (sponge_width / 2))
 
 ice_sponge_mask = Field{Center, Center, Nothing}(grid)
 uᵢ_sponge_mask  = Field{Face,   Center, Nothing}(grid)
 vᵢ_sponge_mask  = Field{Center, Face,   Nothing}(grid)
 set!(ice_sponge_mask, (x, y) -> southern_sponge(y) + northern_sponge(y))
-set!(uᵢ_sponge_mask, (x, y) -> southern_sponge(y))
-set!(vᵢ_sponge_mask, (x, y) -> southern_sponge(y))
+set!(uᵢ_sponge_mask, (x, y) -> ice_velocity_sponge(y))
+set!(vᵢ_sponge_mask, (x, y) -> ice_velocity_sponge(y))
 
 ice_restoring_rate = 1 / 2hours
 
@@ -317,9 +322,12 @@ end
 
 add_callback!(simulation, progress, TimeInterval(5days))
 
-# We save the ocean surface, the sea ice, and zonal means of the ocean and the ice.
+# We save the ocean surface, the sea ice, and zonal means of the ocean and the ice. The surface
+# speed is computed at cell centres from the two velocity components.
 
-surface_outputs = (; u = view(u, :, :, Nz), T = view(T, :, :, Nz), S = view(S, :, :, Nz),
+speed = Field(@at((Center, Center, Center), sqrt(u^2 + v^2)), indices = (:, :, Nz))
+
+surface_outputs = (; u = view(u, :, :, Nz), s = speed, T = view(T, :, :, Nz), S = view(S, :, :, Nz),
                      h = sea_ice.ice_thickness, ℵ, uᵢ, vᵢ)
 
 simulation.output_writers[:surface] = JLD2Writer(ocean, surface_outputs;
@@ -338,17 +346,17 @@ run!(simulation)
 
 # ## The slope current
 #
-# The top row shows the sea-ice thickness and the ocean surface zonal velocity. The bottom row shows
+# The top row shows the sea-ice thickness and the ocean surface speed. The bottom row shows
 # the zonal-mean zonal velocity of the ocean, with isotherms and the sea floor between troughs (solid)
 # and along a trough (dashed), and the zonal-mean zonal velocity of the ice and of the ocean surface.
 
-u_surface = FieldTimeSeries("antarctic_slope_current_surface.jld2", "u")
+s_surface = FieldTimeSeries("antarctic_slope_current_surface.jld2", "s")
 h_surface = FieldTimeSeries("antarctic_slope_current_surface.jld2", "h")
 u_mean = FieldTimeSeries("antarctic_slope_current_zonal_mean.jld2", "u")
 T_mean = FieldTimeSeries("antarctic_slope_current_zonal_mean.jld2", "T")
 uᵢ_mean = FieldTimeSeries("antarctic_slope_current_zonal_mean.jld2", "uᵢ")
 
-times = u_surface.times
+times = s_surface.times
 Nt = length(times)
 
 # Oceananigans' Makie extension plots fields directly, takes their coordinates from the grid, and
@@ -365,26 +373,27 @@ fig[0, :] = Label(fig, title, fontsize = 20, tellwidth = false)
 
 axh = Axis(fig[1, 1], xlabel = "x (km)", ylabel = "y (km)", xtickformat = km, ytickformat = km,
            title = "Sea-ice thickness (m)", aspect = DataAspect())
-axu = Axis(fig[1, 3], xlabel = "x (km)", ylabel = "y (km)", xtickformat = km, ytickformat = km,
-           title = "Ocean surface zonal velocity (m s⁻¹)", aspect = DataAspect())
+axs_surface = Axis(fig[1, 3], xlabel = "x (km)", ylabel = "y (km)", xtickformat = km, ytickformat = km,
+                   title = "Ocean surface speed (m s⁻¹)", aspect = DataAspect())
 axs = Axis(fig[2, 1], xlabel = "y (km)", ylabel = "z (m)", xtickformat = km,
            title = "Zonal-mean zonal velocity (m s⁻¹)")
 axm = Axis(fig[2, 3], xlabel = "Zonal velocity (m s⁻¹)", ylabel = "y (km)", ytickformat = km,
            title = "Zonal mean at the surface")
 
 hₙ = @lift h_surface[$n]
-uₙ = @lift u_surface[$n]
+sₙ = @lift s_surface[$n]
 ūₙ = @lift u_mean[$n]
 T̄ₙ = @lift T_mean[$n]
 ū_surfaceₙ = @lift view(u_mean[$n], 1, :, Nz)
 ūᵢₙ = @lift uᵢ_mean[$n]
 
-hm = heatmap!(axh, hₙ, colormap = :ice, colorrange = (0.95, 1.05))
+hm = heatmap!(axh, hₙ, colormap = :ice, colorrange = (0.95, 1.01))
 Colorbar(fig[1, 2], hm)
 
-umax = 0.3
-hm = heatmap!(axu, uₙ, colormap = :balance, colorrange = (-umax, umax))
+hm = heatmap!(axs_surface, sₙ, colormap = :speed, colorrange = (0, 0.5))
 Colorbar(fig[1, 4], hm)
+
+umax = 0.3
 
 y = ynodes(grid, Center())
 hm = heatmap!(axs, ūₙ, colormap = :balance, colorrange = (-umax, umax), nan_color = :gray)
