@@ -1,561 +1,412 @@
+# # The Antarctic Slope Current
+#
+# This example couples an Oceananigans ocean to ClimaSeaIce sea ice in a coarse version of the
+# Antarctic Slope Current configuration of Si, Stewart and Eisenman (2022). A reentrant channel runs
+# along an idealized Antarctic continental slope. Easterly winds blow over a full sea-ice cover, the
+# ice drags the ocean beneath it, and the ocean returns that stress to the ice. Sea ice enters
+# through a sponge at the southern, coastal boundary, and ocean temperature and salinity are
+# restored to Antarctic profiles in sponges at both boundaries.
+#
+# Si et al. resolve eddies with 1 km grid spacing and run for years. Here we use 10 km and one
+# month, enough for the wind-driven slope current and the coupled ice–ocean stress balance to
+# form, but not for eddies or tides.
+#
+# ## Install dependencies
+#
+# ```julia
+# using Pkg
+# pkg"add Oceananigans, ClimaSeaIce, CairoMakie"
+# ```
 
-using CairoMakie
-using Printf
 using Oceananigans
-using Oceananigans.Architectures: arch_array
-using Oceananigans.Fields: ZeroField, ConstantField
-using Oceananigans.AbstractOperations
-using Oceananigans.TurbulenceClosures: CATKEVerticalDiffusivity # FIND submodule with CATKE
-using Oceananigans.Units: minute, minutes, hour, days, kilometers
-
-using SeawaterPolynomials: TEOS10EquationOfState, haline_contraction
-
-using Statistics
-
+using Oceananigans.Units
+using Oceananigans.Operators: ℑxᶠᵃᵃ, ℑyᵃᶠᵃ, ℑxyᶠᶜᵃ, ℑxyᶜᶠᵃ
 using ClimaSeaIce
-using ClimaSeaIce: melting_temperature
-using ClimaSeaIce.HeatBoundaryConditions: RadiativeEmission, IceWaterThermalEquilibrium
-
-include("../validation/ice_ocean_model/ice_ocean_model.jl")
-
-# This file sets up a ocean_model that resembles the Antarctic Slope Current (ASC) ocean_model in the
-# 2022 paper by Si, Stewart, and Eisenman
+using ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus, melting_temperature
+using Printf
+using CairoMakie
 
 arch = CPU()
 
-g_Earth = 9.80665
+# ## Domain and bathymetry
+#
+# The channel is periodic in the along-slope direction ``x`` and bounded at the coast (``y = 0``) and
+# offshore (``y = L_y``). A 500 m deep continental shelf drops to the 4000 m deep ocean across a
+# hyperbolic-tangent slope centred 150 km offshore. Four 300 m deep, 50 km wide troughs cut across
+# the shelf and fade out on the slope; their walls let the sea floor exert a form stress on the flow.
 
 Lx = 400kilometers
 Ly = 450kilometers
-Lz = 4000
+H = 4000           # m, deep-ocean depth
+shelf_depth = 500  # m
+slope_center = 150kilometers
+slope_width = 50kilometers
 
-Nx = 400 #64
-Ny = 450 #64
-Nz = 70 #8 # TODO: modify spacing if needed, 10 m at surface, 100m at seafloor
+trough_number = 4
+trough_depth = 300 # m
+trough_width = 50kilometers
 
-x = (-Lx/2, Lx/2)
-y = (0, Ly)
+trough_centers = [Lx * (2n - 1) / 2trough_number for n in 1:trough_number]
+across_trough(x) = sum(exp(-((x - xₙ) / (trough_width / 2))^4) for xₙ in trough_centers)
+along_trough(y) = y < slope_center - slope_width ? 1.0 :
+                  y < slope_center ? cos(π / 2 * (y - slope_center + slope_width) / slope_width)^2 : 0.0
 
-topology = (Periodic, Bounded, Bounded)
-halo     = (4, 4, 4)
+trough(x, y) = trough_depth * across_trough(x) * along_trough(y)
+slope_step(y) = (1 + tanh((y - slope_center) / slope_width)) / 2
+sea_floor(x, y) = - (shelf_depth + trough(x, y)) - (H - shelf_depth - trough(x, y)) * slope_step(y)
 
-sponge_width = 20kilometers
+# The vertical grid is finest at the surface and coarsest at depth, with 7 of its 20 levels on the shelf.
 
+Nx, Ny, Nz = 40, 45, 20
+z_faces(k) = - H * ((Nz + 1 - k) / Nz)^2
+
+underlying_grid = RectilinearGrid(arch;
+                                  size = (Nx, Ny, Nz),
+                                  x = (0, Lx),
+                                  y = (0, Ly),
+                                  z = z_faces,
+                                  halo = (7, 7, 7),
+                                  topology = (Periodic, Bounded, Bounded))
+
+grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(sea_floor))
+
+# ## Parameters
 #
-# Setting up the ocean_grid and bathymetry:
+# Drag coefficients, the Coriolis parameter, and sea-ice properties follow Table 1 of Si et al.
+
+ρₒ = 1026.0       # kg m⁻³, ocean reference density
+ρₐ = 1.3          # kg m⁻³, air density
+cₚ = 3991.0       # J kg⁻¹ K⁻¹, ocean heat capacity
+Cᵢₒ = 5.54e-3     # ice–ocean drag coefficient
+Cₐᵢ = 2e-3        # air–ice drag coefficient
+Cₐₒ = 1e-3        # air–ocean drag coefficient
+coriolis = FPlane(latitude = -63)
+
+ice_salinity = 6.0  # psu
+latent_heat = 334e3 # J kg⁻¹
+
+# ## Atmosphere
 #
-refinement = 20.0 # controls spacing near surface (higher means finer spaced), 12.0
-stretching = 3  # controls rate of stretching at bottom, 3
+# The wind blows westward and northward, with a speed that decreases linearly offshore. The
+# atmosphere is otherwise chosen to exchange no heat with the ice, so the ice thickness is set by the
+# inflow at the coast rather than by thermodynamics.
 
-# Normalized height ranging from 0 to 1
-h(k) = (k - 1) / Nz
+Uₐ(y) = - 6 * (1 - y / Ly) # m s⁻¹
+Vₐ(y) = + 6 * (1 - y / Ly) # m s⁻¹
+wind_speed(y) = sqrt(Uₐ(y)^2 + Vₐ(y)^2)
 
-# Linear near-surface generator
-ζ₀(k) = 1 + (h(k) - 1) / refinement
+# ClimaSeaIce takes the top stress as the momentum flux out of the ice, which is minus the stress
+# the wind exerts on it.
 
-# Bottom-intensified stretching function
-Σ(k) = (1 - exp(-stretching * h(k))) / (1 - exp(-stretching))
+τₐᵢᵘ = Field{Face, Center, Nothing}(grid)
+τₐᵢᵛ = Field{Center, Face, Nothing}(grid)
+set!(τₐᵢᵘ, (x, y) -> - ρₐ * Cₐᵢ * wind_speed(y) * Uₐ(y))
+set!(τₐᵢᵛ, (x, y) -> - ρₐ * Cₐᵢ * wind_speed(y) * Vₐ(y))
+Oceananigans.BoundaryConditions.fill_halo_regions!((τₐᵢᵘ, τₐᵢᵛ))
 
-# Generating function
-z_faces(k) = Lz * (ζ₀(k) * Σ(k) - 1)
-
-ice_grid = RectilinearGrid(arch,
-                           size = (Nx, Ny),
-                           topology = (topology[1], topology[2], Flat),
-                           x = x,
-                           y = y,
-                           halo = halo[1:2])
-
-underlying_ocean_grid = RectilinearGrid(arch,
-                                      size = (Nx, Ny, Nz),
-                                  topology = topology,
-                                         x = x,
-                                         y = y,
-                                         z = z_faces,
-                                      halo = halo)
-
-@show ice_grid                                      
-@show underlying_ocean_grid
-
-# We want the underwater slope to provide a depth of 500 m at y = 0 and the full 4 km by y =200. It follows
-# a hyperbolic tangent curve with its center at y ~= 150 at a depth of ~ -4000 + (4000 - 500)/2 = -2250 m
-y₀ = 150kilometers
-Δy = 25kilometers
-
-slope_depth = 500
-basin_depth = 4000
-
-""" Varies smoothly between 0 when y << y₀ to 1 when y >> y₀ + Δy, over a region of width Δy. """
-step(y, y₀, Δy) = (1 + tanh((y - y₀) / Δy)) / 2
-
-underwater_slope(x, y) = (-basin_depth - slope_depth + (slope_depth - basin_depth) * tanh((y - y₀) / Δy)) / 2
-# TODO: add 50km troughs to the slope, dependent on x and y. Use appendix C to add detail here
-
-ocean_grid = ImmersedBoundaryGrid(underlying_ocean_grid, GridFittedBottom(underwater_slope))
-
-@show ocean_grid
-
-# TODO: add underwater slope at y = 0 with troughs
-
+# ## Ice–ocean fluxes
 #
-# Creating the Hydrostatic ocean_model:
-#
+# The ocean surface feels the wind through open water and the ice through the ice cover. The heat
+# flux from the ocean into the ice base is proportional to the departure of the surface temperature
+# from the freezing point; it melts ice when the ocean is warmer than freezing and grows ice when the
+# ocean is supercooled. Melting freshens the ocean and freezing rejects brine. The freezing point
+# comes from ClimaSeaIce's linear liquidus, evaluated at the sea surface.
 
-# Forcings (ignored for now):
-#=
-#
-# We'll use Relaxation() to impose a sponge layer forcing on velocity, temperature, and salinity
-#
+const liquidus = LinearLiquidus()
+@inline freezing_temperature(S) = melting_temperature(liquidus, S)
 
-damping_rate       = 1 / 43200 # Relaxation time scale in seconds, need to make this decrease linearly toward outermost boundary
-#south_mask         = GaussianMask{:y}(center=0, width=sponge_width)
-#north_mask         = GaussianMask{:y}(center=Ly, width=sponge_width)
-south_mask(x,y,z)  = y < sponge_width
-north_mask(x,y,z)  = y > (Ly - sponge_width)
-south_sponge_layer = Relaxation(; rate=damping_rate, mask=south_mask)
-north_sponge_layer = Relaxation(; rate=damping_rate, mask=north_mask, target=0.0)#, target=LinearTarget{:z}(intercept=1.0, gradient=0))
-sponge_layers      = (south_sponge_layer, north_sponge_layer)
-
-north_sponge_layer_T = Relaxation(; rate=damping_rate, mask=north_mask, target=1.0)
-sponge_layers_T      = (south_sponge_layer, north_sponge_layer_T)
-=#
-# TODO: compose north_mask and south_mask together into one sponge layer, OR compose north/south sponge layers
-
-#
-# Boundary Conditions:
-#
-
-# Top boundary conditions for ice/ocean:
-#   - outgoing radiative fluxes emitted from surface
-#   - incoming shortwave radiation starting after 40 days
-
-ice_ocean_heat_flux      = Field{Center, Center, Nothing}(ice_grid)
-top_ocean_heat_flux = Qᵀ = Field{Center, Center, Nothing}(ice_grid)
-top_salt_flux       = Qˢ = Field{Center, Center, Nothing}(ice_grid)
-
-"""
-    boundary_ramp(y, Δy)
-
-Linear ramp from 1 to 0 between y = 0 and y = δy
-
-For example:
-```
-                y=0 => boundary_ramp = 1
-         0 < y < δy => boundary_ramp = (δy - y) / δy
-             y > δy => boundary_ramp = 0
-```
-"""
-δy = 10kilometers
-boundary_ramp(y, δy) = min(max(0, (δy - y)/δy), 1)
-
-
-@inline u₁₀(y, p) = -6 * (p.Ly - y) / p.Ly # m s⁻¹, average zonal wind velocity 10 meters above the ocean at the southern boundary
-@inline v₁₀(y, p) =  6 * (p.Ly - y) / p.Ly # m s⁻¹, average meridional wind velocity 10 meters above the ocean at the southern boundary
-
-cᴰ  = 2.5e-3 # dimensionless drag coefficient
-ρₐ  = 1.225  # kg m⁻³, average density of air at sea-level
-ρₒ  = 1026.0 # kg m⁻³, average density at the surface of the world ocean
-
-# TODO: make this only apply at Southern boundary and decay to 0 elsewhere
-@inline Qᵘ(x, y, t, p) = - p.ρₐ / p.ρₒ * p.cᴰ * u₁₀(y, p) * abs(u₁₀(y, p)) # m² s⁻²
-@inline Qᵛ(x, y, t, p) = - p.ρₐ / p.ρₒ * p.cᴰ * v₁₀(y, p) * abs(v₁₀(y, p)) # m² s⁻²
-
-u_bcs = FieldBoundaryConditions(top = FluxBoundaryCondition(Qᵘ, parameters=(; cᴰ, ρₐ, ρₒ, Ly)))
-v_bcs = FieldBoundaryConditions(top = FluxBoundaryCondition(Qᵛ, parameters=(; cᴰ, ρₐ, ρₒ, Ly)))
-
-# Generate a zero-dimensional grid for a single column slab model boundary conditions:
-boundary_conditions = (T = FieldBoundaryConditions(top=FluxBoundaryCondition(Qᵀ)),
-                       S = FieldBoundaryConditions(top=FluxBoundaryCondition(Qˢ)))
-
-# Buoyancy Equations of State - we want high order polynomials, so we'll use TEOS-10
-eos = TEOS10EquationOfState() # can compare to linear EOS later (linear not recommended for polar regions)
-
-# Coriolis Effect, using basic f-plane with precribed reference Coriolis parameter
-coriolis = BetaPlane(f₀=1.3e-4, β=1e-11) #FPlane(latitude=-60)
-
-#
-# Assuming no particles or biogeochemistry
-#
-ocean_model = HydrostaticFreeSurfaceModel(;     grid = ocean_grid,
-                            momentum_advection = WENO(),
-                              tracer_advection = WENO(),
-                                      buoyancy = SeawaterBuoyancy(equation_of_state=eos, gravitational_acceleration=g_Earth),
-                                      coriolis = coriolis,
-                                  free_surface = ImplicitFreeSurface(gravitational_acceleration=g_Earth),
-                                       #forcing = (u=sponge_layers, v=sponge_layers, w=sponge_layers, T=sponge_layers_T, S=sponge_layers),
-                                       closure = CATKEVerticalDiffusivity(),
-                           boundary_conditions = (u=u_bcs, v=v_bcs),
-                                       tracers = (:T, :S, :e)
-)
-
-Nz = size(ocean_grid, 3)
-So = ocean_model.tracers.S
-ocean_surface_salinity = view(So, :, :, Nz)
-bottom_bc = IceWaterThermalEquilibrium(ConstantField(30)) #ocean_surface_salinity)
-
-u, v, w = ocean_model.velocities
-ocean_surface_velocities = (u = view(u, :, :, Nz), #interior(u, :, :, Nz),
-                            v = view(v, :, :, Nz), #interior(v, :, :, Nz),    
-                            w = ZeroField())
-
-ice_model = SlabSeaIceModel(ice_grid;
-                            velocities = ocean_surface_velocities,
-                            advection = nothing, #WENO(),
-                            ice_consolidation_thickness = 0.05,
-                            ice_salinity = 4,
-                            internal_heat_flux = ConductiveFlux(conductivity=2),
-                            #top_heat_flux = ConstantField(-100), # W m⁻²
-                            top_heat_flux = ConstantField(0), # W m⁻²
-                            top_heat_boundary_condition = PrescribedTemperature(0),
-                            bottom_heat_boundary_condition = bottom_bc,
-                            bottom_heat_flux = ice_ocean_heat_flux)
-
-
-
-#
-# INITIAL CONDITION FOR TEMPERATURE: a baroclinically unstable temperature distribution
-#
-"""
-    ramp(y, Δy)
-
-Linear ramp from 0 to 1 between Ly/2 - Δy/2 and Ly/2 + Δy/2.
-
-For example:
-```
-                y < Ly/2 - Δy/2 => ramp = 0
-  Ly/2 - Δy/2 < y < Ly/2 + Δy/2 => ramp = y / Δy
-                y > Ly/2 + Δy/2 => ramp = 1
-```
-"""
-ramp(y, Δy) = min(max(0, (y - Ly/2)/Δy + 1/2), 1)
-
-N² = 1e-8 # [s⁻²] vertical stratification, was 1e-5
-M² = 1e-5 # [s⁻²] meridional temperature gradient, was 1e-7
-
-Δy = 100kilometers # width of the region of the front
-ΔT = Δy * M²       # temperature jump associated with the front
-ϵT = 1e-2 * ΔT     # noise amplitude
-
-Tᵢ(x, y, z) = N² * z + ΔT * ramp(y, Δy) + ϵT * randn()
-
-# INITIAL CONDITION FOR ICE SALINITY:
-function hᵢ(x, y)
-    if sqrt(x^2 + (y-225kilometers)^2) < 100kilometers
-        #return 1 + 0.1 * rand()
-        return 2
-    else 
-        return 0
-    end
+@inline function ice_ocean_heat_flux(i, j, k, grid, T, S, uᵢ, vᵢ, u, v)
+    Nz = size(grid, 3)
+    Δu = ℑxᶠᵃᵃ(i, j, 1, grid, uᵢ) - ℑxᶠᵃᵃ(i, j, Nz, grid, u)
+    Δv = ℑyᵃᶠᵃ(i, j, 1, grid, vᵢ) - ℑyᵃᶠᵃ(i, j, Nz, grid, v)
+    u★ = sqrt(Cᵢₒ * (Δu^2 + Δv^2)) + 1e-3
+    @inbounds Tₒ = T[i, j, Nz]
+    @inbounds Sₒ = S[i, j, Nz]
+    return ρₒ * cₚ * 0.006 * u★ * (Tₒ - freezing_temperature(Sₒ))
 end
 
-set!(ocean_model, T=Tᵢ)
-set!(ice_model, h=hᵢ)
+@inline function ocean_u_flux(i, j, k, grid, ℵ, uᵢ, vᵢ, u, v, τₐ)
+    Nz = size(grid, 3)
+    @inbounds Δu = uᵢ[i, j, 1] - u[i, j, Nz]
+    Δv = ℑxyᶠᶜᵃ(i, j, 1, grid, vᵢ) - ℑxyᶠᶜᵃ(i, j, Nz, grid, v)
+    τᵢₒ = ρₒ * Cᵢₒ * sqrt(Δu^2 + Δv^2) * Δu
+    @inbounds τₐₒ = - Cₐₒ / Cₐᵢ * τₐ[i, j, 1]
+    a = ℑxᶠᵃᵃ(i, j, 1, grid, ℵ)
+    return - (a * τᵢₒ + (1 - a) * τₐₒ) / ρₒ
+end
 
-# TODO: impose a temperature restoring at the surface that corresponds to Si/Stewart to help get baroclinic eddies
-# Add initial condition to get turbulence running (should be doable on a laptop), then:
-# Buoyancy gradient imposed at North/South boundary, surface temp as freezing temperature imposed
+@inline function ocean_v_flux(i, j, k, grid, ℵ, uᵢ, vᵢ, u, v, τₐ)
+    Nz = size(grid, 3)
+    Δu = ℑxyᶜᶠᵃ(i, j, 1, grid, uᵢ) - ℑxyᶜᶠᵃ(i, j, Nz, grid, u)
+    @inbounds Δv = vᵢ[i, j, 1] - v[i, j, Nz]
+    τᵢₒ = ρₒ * Cᵢₒ * sqrt(Δu^2 + Δv^2) * Δv
+    @inbounds τₐₒ = - Cₐₒ / Cₐᵢ * τₐ[i, j, 1]
+    a = ℑyᵃᶠᵃ(i, j, 1, grid, ℵ)
+    return - (a * τᵢₒ + (1 - a) * τₐₒ) / ρₒ
+end
 
-@show ice_model
-@show ocean_model
+@inline ocean_T_flux(i, j, k, grid, ℵ, Q) = @inbounds ℵ[i, j, 1] * Q[i, j, 1] / (ρₒ * cₚ)
+@inline ocean_S_flux(i, j, k, grid, ℵ, Q, S) = @inbounds ℵ[i, j, 1] * (S[i, j, size(grid, 3)] - ice_salinity) * Q[i, j, 1] / (ρₒ * latent_heat)
 
+# The fluxes live in two-dimensional fields that the ocean boundary conditions and the ice model read.
+# We create them now and connect them to the models once both exist.
+
+Q  = Field{Center, Center, Nothing}(grid)
+Jᵘ = Field{Face, Center, Nothing}(grid)
+Jᵛ = Field{Center, Face, Nothing}(grid)
+Jᵀ = Field{Center, Center, Nothing}(grid)
+Jˢ = Field{Center, Center, Nothing}(grid)
+
+# ## Sponges
 #
-# Now create a ocean_simulation and run the ocean_model
+# Two 20 km wide sponges restore the ocean to boundary profiles, with a rate that grows linearly
+# toward each boundary. Offshore, cold fresh surface water lies over warm salty deep water; on the
+# shelf, the water is at the freezing point and uniformly fresh. The front between the two sits
+# over the slope.
+
+sponge_width = 20kilometers
+southern_sponge(y) = max(0, 1 - y / sponge_width)
+northern_sponge(y) = max(0, 1 - (Ly - y) / sponge_width)
+sponge_mask(x, y, z) = southern_sponge(y) + northern_sponge(y)
+
+transition(z) = (1 + tanh((- z - 400) / 150)) / 2
+T_north(z) = - 1.8 + 2.3 * transition(z)
+S_north(z) = 34.2 + 0.5 * transition(z)
+S_south = 34.1
+T_south = freezing_temperature(S_south)
+
+T_front(y, z) = T_south + (T_north(z) - T_south) * slope_step(y)
+S_front(y, z) = S_south + (S_north(z) - S_south) * slope_step(y)
+
+T_target(x, y, z, t) = T_front(y, z)
+S_target(x, y, z, t) = S_front(y, z)
+
+restoring_rate = 1 / 12hours
+forcing = (T = Relaxation(rate = restoring_rate, mask = sponge_mask, target = T_target),
+           S = Relaxation(rate = restoring_rate, mask = sponge_mask, target = S_target),
+           u = Relaxation(rate = restoring_rate, mask = sponge_mask),
+           v = Relaxation(rate = restoring_rate, mask = sponge_mask))
+
+# ## The ocean
 #
+# The ocean is hydrostatic with a free surface, WENO advection, and CATKE vertical mixing. Its surface
+# fluxes come from the flux fields above; at the sea floor it feels quadratic drag.
 
-# Full resolution is 100 sec
-time_step = 100
-stop_time = 60days
+bottom_drag = BulkDrag(coefficient = 2e-3)
 
-ice_simulation   = Simulation(ice_model; Δt=time_step, stop_time=stop_time, verbose=false)
-ocean_simulation = Simulation(ocean_model; Δt=time_step, stop_time=stop_time, verbose=false)
+boundary_conditions = (u = FieldBoundaryConditions(top = FluxBoundaryCondition(Jᵘ), bottom = bottom_drag, immersed = bottom_drag),
+                       v = FieldBoundaryConditions(top = FluxBoundaryCondition(Jᵛ), bottom = bottom_drag, immersed = bottom_drag),
+                       T = FieldBoundaryConditions(top = FluxBoundaryCondition(Jᵀ)),
+                       S = FieldBoundaryConditions(top = FluxBoundaryCondition(Jˢ)))
 
-filename = "asc_model_hi_res_60_days_ice"
+equation_of_state = LinearEquationOfState(thermal_expansion = 3e-5, haline_contraction = 7.8e-4)
 
-coupled_model = IceOceanModel(ice_simulation, ocean_simulation)
-coupled_simulation = Simulation(coupled_model, Δt=time_step, stop_time=stop_time)
+ocean = HydrostaticFreeSurfaceModel(grid;
+                                    coriolis,
+                                    forcing,
+                                    boundary_conditions,
+                                    buoyancy = SeawaterBuoyancy(; equation_of_state),
+                                    tracers = (:T, :S),
+                                    momentum_advection = WENO(order = 5),
+                                    tracer_advection = WENO(order = 5),
+                                    closure = CATKEVerticalDiffusivity(),
+                                    free_surface = SplitExplicitFreeSurface(grid; substeps = 30))
 
-S  = ocean_model.tracers.S
-# Initial condition
-S₀ = 30
-T₀ = melting_temperature(ice_model.phase_transitions.liquidus, S₀) + 2.0
+# Si et al. start from the offshore profile and spin up for years. We start with the front already
+# over the slope, so the slope current can form within the month we run.
 
-N²S = 1e-6
-β = haline_contraction(T₀, S₀, 0, eos)
-g  = ocean_model.buoyancy.model.gravitational_acceleration
-by = - g * β * ∂y(S)
+set!(ocean, T = (x, y, z) -> T_front(y, z), S = (x, y, z) -> S_front(y, z))
 
-function progress(sim)
-    h = sim.model.ice.model.ice_thickness
-    S = sim.model.ocean.model.tracers.S
-    T = sim.model.ocean.model.tracers.T
-    u = sim.model.ocean.model.velocities.u
-    msg1 = @sprintf("Iter: % 6d, time: % 12s", iteration(sim), prettytime(sim))
-    msg2 = @sprintf(", max(h): %.2f", maximum(h))
-    msg3 = @sprintf(", min(S): %.2f", minimum(S))
-    msg4 = @sprintf(", extrema(T): (%.2f, %.2f)", minimum(T), maximum(T))
-    msg5 = @sprintf(", max|∂y b|: %.2e", maximum(abs, by))
-    msg6 = @sprintf(", max|u|: %.2e", maximum(abs, u))
-    @info msg1 * msg2 * msg3 * msg4 * msg5 * msg6
+# ## The sea ice
+#
+# The ice has elasto-visco-plastic rheology. It feels the wind on top and the ocean surface velocity
+# below, through a drag that is implicit in the ice velocity.
+
+dynamics = SeaIceMomentumEquation(grid;
+                                  coriolis,
+                                  top_momentum_stress = (u = τₐᵢᵘ, v = τₐᵢᵛ),
+                                  bottom_momentum_stress = SemiImplicitStress(uₑ = ocean.velocities.u,
+                                                                              vₑ = ocean.velocities.v,
+                                                                              ρₑ = ρₒ, Cᴰ = Cᵢₒ),
+                                  rheology = ElastoViscoPlasticRheology(),
+                                  solver = SplitExplicitSolver(grid; substeps = 120))
+
+sea_ice = SeaIceModel(grid;
+                      dynamics,
+                      ice_salinity,
+                      top_heat_flux = 0,
+                      bottom_heat_flux = Q,
+                      advection = WENO(order = 5),
+                      timestepper = :ForwardEuler)
+
+set!(sea_ice, h = 1, ℵ = 1)
+
+# Now that both models exist, we define the flux computations.
+
+T, S = ocean.tracers.T, ocean.tracers.S
+u, v, _ = ocean.velocities
+uᵢ, vᵢ = sea_ice.velocities
+ℵ = sea_ice.ice_concentration
+
+Q_operation  = KernelFunctionOperation{Center, Center, Nothing}(ice_ocean_heat_flux, grid, T, S, uᵢ, vᵢ, u, v)
+Jᵘ_operation = KernelFunctionOperation{Face, Center, Nothing}(ocean_u_flux, grid, ℵ, uᵢ, vᵢ, u, v, τₐᵢᵘ)
+Jᵛ_operation = KernelFunctionOperation{Center, Face, Nothing}(ocean_v_flux, grid, ℵ, uᵢ, vᵢ, u, v, τₐᵢᵛ)
+Jᵀ_operation = KernelFunctionOperation{Center, Center, Nothing}(ocean_T_flux, grid, ℵ, Q)
+Jˢ_operation = KernelFunctionOperation{Center, Center, Nothing}(ocean_S_flux, grid, ℵ, Q, S)
+
+function compute_fluxes!()
+    set!(Q, Q_operation)
+    set!(Jᵘ, Jᵘ_operation)
+    set!(Jᵛ, Jᵛ_operation)
+    set!(Jᵀ, Jᵀ_operation)
+    set!(Jˢ, Jˢ_operation)
     return nothing
 end
 
-coupled_simulation.callbacks[:progress] = Callback(progress, IterationInterval(10))
+# Ice enters through the southern sponge, where thickness and concentration relax to 1 m and full
+# cover and the velocity relaxes to the free-drift inflow of Si et al. (``-0.14`` and ``0.11`` m s⁻¹). The
+# northern sponge relaxes thickness and concentration too, removing the ice that converges there.
 
-H = ice_model.ice_thickness
-T = ocean_model.tracers.T
-S = ocean_model.tracers.S
-u, v, w = ocean_model.velocities
-η = ocean_model.free_surface.η
+ice_sponge_mask = Field{Center, Center, Nothing}(grid)
+uᵢ_sponge_mask = Field{Face, Center, Nothing}(grid)
+vᵢ_sponge_mask = Field{Center, Face, Nothing}(grid)
+set!(ice_sponge_mask, (x, y) -> southern_sponge(y) + northern_sponge(y))
+set!(uᵢ_sponge_mask, (x, y) -> southern_sponge(y))
+set!(vᵢ_sponge_mask, (x, y) -> southern_sponge(y))
 
-Ht = []
-Tt = []
-Ft = []
-Qt = []
-St = []
-ut = []
-vt = []
-ηt = []
-ζt = []
-tt = []
+ice_restoring_rate = 1 / 2hours
 
-ζ = Field(∂x(v) - ∂y(u))
-
-function saveoutput(sim)
-    compute!(ζ)
-    Hn = Array(interior(H, :, :, 1))
-    Fn = Array(interior(Qˢ, :, :, 1))
-    Qn = Array(interior(Qᵀ, :, :, 1))
-    Tn = Array(interior(T, :, :, Nz))
-    Sn = Array(interior(S, :, :, Nz))
-    un = Array(interior(u, :, :, Nz))
-    vn = Array(interior(v, :, :, Nz))
-    ηn = Array(interior(η, :, :, 1))
-    ζn = Array(interior(ζ, :, :, 1))
-    push!(Ht, Hn)
-    push!(Ft, Fn)
-    push!(Qt, Qn)
-    push!(Tt, Tn)
-    push!(St, Sn)
-    push!(ut, un)
-    push!(vt, vn)
-    push!(ηt, ηn)
-    push!(ζt, ζn)
-    push!(tt, time(sim))
+function relax_sea_ice!(Δt)
+    r = min(1, Δt * ice_restoring_rate)
+    h = sea_ice.ice_thickness
+    interior(h) .+= r .* interior(ice_sponge_mask) .* (1 .- interior(h))
+    interior(ℵ) .+= r .* interior(ice_sponge_mask) .* (1 .- interior(ℵ))
+    interior(uᵢ) .+= r .* interior(uᵢ_sponge_mask) .* (-0.14 .- interior(uᵢ))
+    interior(vᵢ) .+= r .* interior(vᵢ_sponge_mask) .* (0.11 .- interior(vᵢ))
+    return nothing
 end
 
-coupled_simulation.callbacks[:output] = Callback(saveoutput, IterationInterval(10))
+# ## Coupled time stepping
+#
+# We step the ocean with a `Simulation` and advance the sea ice in a callback after each ocean step,
+# using the fluxes computed from the current state of both.
 
-run!(coupled_simulation)
+Δt = 5minutes
+simulation = Simulation(ocean; Δt, stop_time = 30days)
 
-#####
-##### Viz for this model with ice
-#####
-
-set_theme!(Theme(fontsize=24))
-
-x = xnodes(ocean_grid, Center())
-y = ynodes(ocean_grid, Center())
-
-fig = Figure(resolution=(2400, 700))
-
-axh = Axis(fig[1, 1], xlabel="x (km)", ylabel="y (km)", title="Ice thickness")
-axT = Axis(fig[1, 2], xlabel="x (km)", ylabel="y (km)", title="Ocean surface temperature")
-axS = Axis(fig[1, 3], xlabel="x (km)", ylabel="y (km)", title="Ocean surface salinity")
-axZ = Axis(fig[1, 4], xlabel="x (km)", ylabel="y (km)", title="Ocean vorticity")
-
-Nt = length(tt)
-slider = Slider(fig[2, 1:4], range=1:Nt, startvalue=Nt)
-n = slider.value
-
-title = @lift string("Melt-driven baroclinic instability after ", prettytime(tt[$n]))
-Label(fig[0, 1:3], title)
-
-Hn = @lift Ht[$n]
-Fn = @lift Ft[$n]
-Tn = @lift Tt[$n]
-Sn = @lift St[$n]
-un = @lift ut[$n]
-vn = @lift vt[$n]
-ηn = @lift ηt[$n]
-ζn = @lift ζt[$n]
-Un = @lift mean(ut[$n], dims=1)[:]
-
-x = x ./ 1e3
-y = y ./ 1e3
-
-Stop = view(S, :, :, Nz)
-Smax = maximum(Stop)
-Smin = minimum(Stop)
-
-compute!(ζ)
-ζtop = view(ζ, :, :, Nz)
-ζmax = maximum(abs, ζtop)
-ζlim = 5e-5 #ζmax / 2
-
-@show ζmax
-
-heatmap!(axh, x, y, Hn, colorrange=(0, 1), colormap=:grays)
-heatmap!(axT, x, y, Tn, colormap=:heat)
-heatmap!(axS, x, y, Sn, colorrange = (29, 30), colormap=:haline)
-heatmap!(axZ, x, y, ζn, colorrange=(-ζlim, ζlim), colormap=:redblue)
-
-#heatmap!(axZ, x, y, Tn, colormap=:heat)
-#heatmap!(axF, x, y, Fn)
-
-fig #display(fig)
-
-record(fig, filename * ".mp4", 1:Nt, framerate=48) do nn
-    #@info string(nn)
-    n[] = nn
+function step_sea_ice!(sim)
+    compute_fluxes!()
+    time_step!(sea_ice, sim.Δt)
+    relax_sea_ice!(sim.Δt)
+    return nothing
 end
 
+simulation.callbacks[:sea_ice] = Callback(step_sea_ice!, IterationInterval(1))
 
-#=
-ocean_simulation.output_writers[:slices] = JLD2OutputWriter(ocean_model, merge(ocean_model.velocities, ocean_model.tracers),
-                                                      filename = filename * "_surface.jld2",
-                                                      indices = (:, :, ocean_grid.Nz),
-                                                      schedule = IterationInterval(iter_interval),
-                                                      overwrite_existing = true)
+wall_time = Ref(time_ns())
 
-ocean_simulation.output_writers[:fields] = JLD2OutputWriter(ocean_model, (; ω, s),
-                                                      filename = filename * "_fields.jld2",
-                                                      indices = (:, :, ocean_grid.Nz),
-                                                      schedule = IterationInterval(iter_interval),
-                                                      overwrite_existing = true)
+function progress(sim)
+    elapsed = 1e-9 * (time_ns() - wall_time[])
+    msg = @sprintf("time: %s, iteration: %d, max|u|: %.2f m s⁻¹, max|uᵢ|: %.2f m s⁻¹, wall time: %s",
+                   prettytime(sim), iteration(sim), maximum(abs, u), maximum(abs, uᵢ), prettytime(elapsed))
+    @info msg
+    wall_time[] = time_ns()
+    return nothing
+end
 
-run!(ocean_simulation)
-@info "Simulation completed in " * prettytime(ocean_simulation.run_wall_time)
-@show ocean_simulation
+add_callback!(simulation, progress, TimeInterval(5days))
 
+# We save the ocean surface, the sea ice, and zonal means of the ocean and the ice.
+
+surface_outputs = (; u = view(u, :, :, Nz), T = view(T, :, :, Nz), S = view(S, :, :, Nz),
+                     h = sea_ice.ice_thickness, ℵ, uᵢ, vᵢ)
+
+simulation.output_writers[:surface] = JLD2Writer(ocean, surface_outputs;
+                                                 filename = "antarctic_slope_current_surface.jld2",
+                                                 schedule = TimeInterval(1day),
+                                                 overwrite_files = true)
+
+zonal_mean_outputs = (; u = Average(u, dims = 1), T = Average(T, dims = 1), uᵢ = Average(uᵢ, dims = 1))
+
+simulation.output_writers[:zonal_mean] = JLD2Writer(ocean, zonal_mean_outputs;
+                                                    filename = "antarctic_slope_current_zonal_mean.jld2",
+                                                    schedule = TimeInterval(1day),
+                                                    overwrite_files = true)
+
+run!(simulation)
+
+# ## The slope current
 #
-# Make a figure and plot it
-#
+# The top row shows the sea-ice thickness and the ocean surface zonal velocity. The bottom row shows
+# the zonal-mean zonal velocity of the ocean, with isotherms and the sea floor between troughs (solid)
+# and along a trough (dashed), and the zonal-mean zonal velocity of the ice and of the ocean surface.
 
-surface_filepath = filename * "_surface.jld2"
-average_filepath = filename * "_zonal_average.jld2"
+u_surface = FieldTimeSeries("antarctic_slope_current_surface.jld2", "u")
+h_surface = FieldTimeSeries("antarctic_slope_current_surface.jld2", "h")
+u_mean = FieldTimeSeries("antarctic_slope_current_zonal_mean.jld2", "u")
+T_mean = FieldTimeSeries("antarctic_slope_current_zonal_mean.jld2", "T")
+uᵢ_mean = FieldTimeSeries("antarctic_slope_current_zonal_mean.jld2", "uᵢ")
 
-surface_time_series = (u = FieldTimeSeries(surface_filepath, "u"),
-                       v = FieldTimeSeries(surface_filepath, "v"),
-                       w = FieldTimeSeries(surface_filepath, "w"),
-                       T = FieldTimeSeries(surface_filepath, "T"),
-                       S = FieldTimeSeries(surface_filepath, "S"))
+times = u_surface.times
+Nt = length(times)
 
-#@show surface_time_series.u
+# Oceananigans' Makie extension plots fields directly, takes their coordinates from the grid, and
+# masks cells inside the sea floor. Coordinates are in metres, so we label the axes in kilometres.
 
-# Coordinate arrays
-srf_xw, srf_yw, srf_zw = nodes(surface_time_series.w)
-srf_xT, srf_yT, srf_zT = nodes(surface_time_series.T)
+km(values) = [string(round(Int, v / 1e3)) for v in values]
 
-times = surface_time_series.w.times
-intro = 1
+set_theme!(Theme(fontsize = 16))
+fig = Figure(size = (1200, 900))
 
-n = Observable(intro)
-
-srf_wₙ = @lift interior(surface_time_series.w[$n],  :, :, 1)
-srf_Tₙ = @lift interior(surface_time_series.T[$n],  :, :, 1)
-srf_Sₙ = @lift interior(surface_time_series.S[$n],  :, :, 1)
-srf_uₙ = @lift interior(surface_time_series.u[$n],  :, :, 1)
-srf_vₙ = @lift interior(surface_time_series.v[$n],  :, :, 1)
-
-fig = Figure(resolution = (4000, 2000))
-
-axis_kwargs = (xlabel="x (m)",
-               ylabel="y (m)",
-               aspect = AxisAspect(ocean_grid.Lx/ocean_grid.Ly),
-               limits = ((-ocean_grid.Lx/2, ocean_grid.Lx/2), (0, ocean_grid.Ly)))
-
-ax_w  = Axis(fig[2, 1]; title = "Vertical velocity", axis_kwargs...)
-ax_T  = Axis(fig[2, 3]; title = "Temperature", axis_kwargs...)
-#ax_S  = Axis(fig[3, 1]; title = "Salinity", axis_kwargs...)
-ax_v  = Axis(fig[3, 1]; title = "Meridional velocity", axis_kwargs...)
-ax_u  = Axis(fig[3, 3]; title = "Zonal velocity", axis_kwargs...)
-
+n = Observable(Nt)
 title = @lift @sprintf("t = %s", prettytime(times[$n]))
+fig[0, :] = Label(fig, title, fontsize = 20, tellwidth = false)
 
-# These limits are hardcoded right now, can be changed
-wlims = (-0.001, 0.001)
-Tlims = (-1.1, 1.1)
-Slims = (35, 35.005)
-ulims = (-1.2, 1.2)
-vlims = (-0.2, 0.2)
+axh = Axis(fig[1, 1], xlabel = "x (km)", ylabel = "y (km)", xtickformat = km, ytickformat = km,
+           title = "Sea-ice thickness (m)", aspect = DataAspect())
+axu = Axis(fig[1, 3], xlabel = "x (km)", ylabel = "y (km)", xtickformat = km, ytickformat = km,
+           title = "Ocean surface zonal velocity (m s⁻¹)", aspect = DataAspect())
+axs = Axis(fig[2, 1], xlabel = "y (km)", ylabel = "z (m)", xtickformat = km,
+           title = "Zonal-mean zonal velocity (m s⁻¹)")
+axm = Axis(fig[2, 3], xlabel = "Zonal velocity (m s⁻¹)", ylabel = "y (km)", ytickformat = km,
+           title = "Zonal mean at the surface")
 
-hm_w = heatmap!(ax_w, srf_xw, srf_yw, srf_wₙ; colormap = :balance, colorrange = wlims)
-Colorbar(fig[2, 2], hm_w; label = "m s⁻¹")
+hₙ = @lift h_surface[$n]
+uₙ = @lift u_surface[$n]
+ūₙ = @lift u_mean[$n]
+T̄ₙ = @lift T_mean[$n]
+ū_surfaceₙ = @lift view(u_mean[$n], 1, :, Nz)
+ūᵢₙ = @lift uᵢ_mean[$n]
 
-hm_T = heatmap!(ax_T, srf_xT, srf_yT, srf_Tₙ; colormap = :thermal, colorrange = Tlims)
-Colorbar(fig[2, 4], hm_T; label = "ᵒC")
+hm = heatmap!(axh, hₙ, colormap = :ice, colorrange = (0.95, 1.05))
+Colorbar(fig[1, 2], hm)
 
-#hm_S = heatmap!(ax_S, srf_xT, srf_yT, srf_Sₙ; colormap = :haline)#, colorrange = Slims)
-#Colorbar(fig[3, 2], hm_S; label = "g / kg")
+umax = 0.3
+hm = heatmap!(axu, uₙ, colormap = :balance, colorrange = (-umax, umax))
+Colorbar(fig[1, 4], hm)
 
-hm_v = heatmap!(ax_v, srf_xw, srf_yw, srf_vₙ; colormap = :balance, colorrange = vlims)
-Colorbar(fig[3, 2], hm_v; label = "m s⁻¹")
+y = ynodes(grid, Center())
+hm = heatmap!(axs, ūₙ, colormap = :balance, colorrange = (-umax, umax), nan_color = :gray)
+contour!(axs, T̄ₙ, levels = -1.8:0.3:0.6, color = :black, linewidth = 1)
+lines!(axs, y, sea_floor.(0, y), color = :black, linewidth = 2)
+lines!(axs, y, sea_floor.(trough_centers[1], y), color = :black, linewidth = 2, linestyle = :dash)
+ylims!(axs, -H, 0)
+Colorbar(fig[2, 2], hm)
 
-hm_u = heatmap!(ax_u, srf_xw, srf_yw, srf_uₙ; colormap = :balance, colorrange = ulims)
-Colorbar(fig[3, 4], hm_u; label = "m s⁻¹")
+lines!(axm, ūᵢₙ, label = "sea ice")
+lines!(axm, ū_surfaceₙ, label = "ocean surface", linestyle = :dash)
+axislegend(axm, position = :rb)
 
-fig[1, 1:4] = Label(fig, title, fontsize=24, tellwidth=false)
-
-current_figure() # hide
-fig
-
-frames = intro:length(times)
-
-@info "Making a motion picture of ocean wind mixing and convection..."
-
-record(fig, filename * "_surface.mp4", frames, framerate=8) do i
-    n[] = i
-end
-
-#
-# Here we'll plot vorticity and speed:
-#
-
-ω_timeseries = FieldTimeSeries(filename * "_fields.jld2", "ω")
-s_timeseries = FieldTimeSeries(filename * "_fields.jld2", "s")
-
-@show ω_timeseries
-@show s_timeseries
-
-xω, yω, zω = nodes(ω_timeseries)
-xs, ys, zs = nodes(s_timeseries)
+save("antarctic_slope_current.png", fig)
 nothing # hide
 
-set_theme!(Theme(fontsize = 24))
+# ![](antarctic_slope_current.png)
 
-@info "Making a neat movie of vorticity and speed..."
+# And an animation of the whole run:
 
-fig = Figure(resolution = (4000, 2000))
-
-axis_kwargs = (xlabel = "x",
-               ylabel = "y",
-               limits = ((-Lx/2, Lx/2), (0, Ly)),
-               aspect = AxisAspect(1))
-
-ax_ω = Axis(fig[2, 1]; title = "Vorticity", axis_kwargs...)
-ax_s = Axis(fig[2, 3]; title = "Speed", axis_kwargs...)
-
-n = Observable(intro)
-
-ω = @lift interior(ω_timeseries[$n], :, :, 1)
-s = @lift interior(s_timeseries[$n], :, :, 1)
-
-hm_ω = heatmap!(ax_ω, xω, yω, ω; colormap = :balance, colorrange = (-2e-4, 2e-4))
-Colorbar(fig[2, 2], hm_ω; label = "m s⁻²")
-hm_s = heatmap!(ax_s, xs, ys, s; colormap = :speed, colorrange = (0, 1.5))
-Colorbar(fig[2, 4], hm_s; label = "m s⁻¹")
-
-title = @lift @sprintf("t = %s", prettytime(times[$n]))
-Label(fig[1, 1:2], title, fontsize=24, tellwidth=false)
-
-current_figure() # hide
-fig
-
-frames = intro:length(times)
-
-@info "Making a neat animation of vorticity and speed..."
-
-record(fig, filename * "_fields.mp4", frames, framerate=8) do i
-    n[] = i
+CairoMakie.record(fig, "antarctic_slope_current.mp4", 1:Nt, framerate = 8) do nn
+    n[] = nn
 end
-=#
+nothing # hide
+
+# ![](antarctic_slope_current.mp4)
