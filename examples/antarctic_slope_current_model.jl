@@ -1,15 +1,15 @@
 # # The Antarctic Slope Current
 #
 # This example couples an Oceananigans ocean to ClimaSeaIce sea ice in a coarse version of the
-# Antarctic Slope Current configuration of Si, Stewart and Eisenman (2022). A reentrant channel runs
+# Antarctic Slope Current configuration of [Si2022](@citet). A reentrant channel runs
 # along an idealized Antarctic continental slope. Easterly winds blow over a full sea-ice cover, the
 # ice drags the ocean beneath it, and the ocean returns that stress to the ice. Sea ice enters
 # through a sponge at the southern, coastal boundary, and ocean temperature and salinity are
 # restored to Antarctic profiles in sponges at both boundaries.
 #
-# Si et al. resolve eddies with 1 km grid spacing and run for years. Here we use 10 km and one
+# [Si2022](@citet) resolve eddies with 1 km grid spacing and run for years. Here we use 8 km and one
 # month, enough for the wind-driven slope current and the coupled ice–ocean stress balance to
-# form, but not for eddies or tides.
+# form and for the slope current to begin to meander, but not for a field of eddies or for tides.
 #
 # ## Install dependencies
 #
@@ -57,7 +57,7 @@ sea_floor(x, y) = - (shelf_depth + trough(x, y)) - (H - shelf_depth - trough(x, 
 
 # The vertical grid is finest at the surface and coarsest at depth, with 7 of its 20 levels on the shelf.
 
-Nx, Ny, Nz = 40, 45, 20
+Nx, Ny, Nz = 50, 56, 20
 z_faces(k) = - H * ((Nz + 1 - k) / Nz)^2
 
 underlying_grid = RectilinearGrid(arch;
@@ -72,7 +72,7 @@ grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(sea_floor))
 
 # ## Parameters
 #
-# Drag coefficients, the Coriolis parameter, and sea-ice properties follow Table 1 of Si et al.
+# Drag coefficients, the Coriolis parameter, and sea-ice properties follow Table 1 of [Si2022](@citet).
 
 ρₒ = 1026.0       # kg m⁻³, ocean reference density
 ρₐ = 1.3          # kg m⁻³, air density
@@ -152,14 +152,14 @@ end
 # We create them now and connect them to the models once both exist.
 
 Q  = Field{Center, Center, Nothing}(grid)
-Jᵘ = Field{Face, Center, Nothing}(grid)
-Jᵛ = Field{Center, Face, Nothing}(grid)
+Jᵘ = Field{Face,   Center, Nothing}(grid)
+Jᵛ = Field{Center, Face,   Nothing}(grid)
 Jᵀ = Field{Center, Center, Nothing}(grid)
 Jˢ = Field{Center, Center, Nothing}(grid)
 
 # ## Sponges
 #
-# Two 20 km wide sponges restore the ocean to boundary profiles, with a rate that grows linearly
+# Two 20 km-wide sponges restore the ocean to boundary profiles, with a rate that grows linearly
 # toward each boundary. Offshore, cold fresh surface water lies over warm salty deep water; on the
 # shelf, the water is at the freezing point and uniformly fresh. The front between the two sits
 # over the slope.
@@ -212,7 +212,7 @@ ocean = HydrostaticFreeSurfaceModel(grid;
                                     closure = CATKEVerticalDiffusivity(),
                                     free_surface = SplitExplicitFreeSurface(grid; substeps = 30))
 
-# Si et al. start from the offshore profile and spin up for years. We start with the front already
+# [Si2022](@citet) start from the offshore profile and spin up for years. We start with the front already
 # over the slope, so the slope current can form within the month we run.
 
 set!(ocean, T = (x, y, z) -> T_front(y, z), S = (x, y, z) -> S_front(y, z))
@@ -249,8 +249,8 @@ uᵢ, vᵢ = sea_ice.velocities
 ℵ = sea_ice.ice_concentration
 
 Q_operation  = KernelFunctionOperation{Center, Center, Nothing}(ice_ocean_heat_flux, grid, T, S, uᵢ, vᵢ, u, v)
-Jᵘ_operation = KernelFunctionOperation{Face, Center, Nothing}(ocean_u_flux, grid, ℵ, uᵢ, vᵢ, u, v, τₐᵢᵘ)
-Jᵛ_operation = KernelFunctionOperation{Center, Face, Nothing}(ocean_v_flux, grid, ℵ, uᵢ, vᵢ, u, v, τₐᵢᵛ)
+Jᵘ_operation = KernelFunctionOperation{Face,   Center, Nothing}(ocean_u_flux, grid, ℵ, uᵢ, vᵢ, u, v, τₐᵢᵘ)
+Jᵛ_operation = KernelFunctionOperation{Center, Face,   Nothing}(ocean_v_flux, grid, ℵ, uᵢ, vᵢ, u, v, τₐᵢᵛ)
 Jᵀ_operation = KernelFunctionOperation{Center, Center, Nothing}(ocean_T_flux, grid, ℵ, Q)
 Jˢ_operation = KernelFunctionOperation{Center, Center, Nothing}(ocean_S_flux, grid, ℵ, Q, S)
 
@@ -264,12 +264,13 @@ function compute_fluxes!()
 end
 
 # Ice enters through the southern sponge, where thickness and concentration relax to 1 m and full
-# cover and the velocity relaxes to the free-drift inflow of Si et al. (``-0.14`` and ``0.11`` m s⁻¹). The
+# cover, and the velocity relaxes to the free-drift inflow used by [Si2022](@citet): ``-0.14`` m s⁻¹
+# along the slope and ``0.11`` m s⁻¹ offshore. The
 # northern sponge relaxes thickness and concentration too, removing the ice that converges there.
 
 ice_sponge_mask = Field{Center, Center, Nothing}(grid)
-uᵢ_sponge_mask = Field{Face, Center, Nothing}(grid)
-vᵢ_sponge_mask = Field{Center, Face, Nothing}(grid)
+uᵢ_sponge_mask  = Field{Face,   Center, Nothing}(grid)
+vᵢ_sponge_mask  = Field{Center, Face,   Nothing}(grid)
 set!(ice_sponge_mask, (x, y) -> southern_sponge(y) + northern_sponge(y))
 set!(uᵢ_sponge_mask, (x, y) -> southern_sponge(y))
 set!(vᵢ_sponge_mask, (x, y) -> southern_sponge(y))
