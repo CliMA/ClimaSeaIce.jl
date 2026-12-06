@@ -1,8 +1,14 @@
 # Sea Ice Thermodynamics
 
 Sea ice thermodynamics governs the freezing and melting of ice through heat exchange
-with the atmosphere above and the ocean below. ClimaSeaIce implements a **slab sea ice model**,
-which represents the ice as a single, vertically-integrated layer with uniform properties.
+with the atmosphere above and the ocean below. ClimaSeaIce has two vertical representations of the ice:
+
+- a zero-layer **slab model**, described on this page, which represents the ice as a single, vertically-integrated
+  layer that stores no heat, so the temperature varies linearly from the surface to the base;
+- a layered **column model**, which resolves the vertical temperature and salinity profiles with prognostic
+  internal energy; see [Column energy thermodynamics](column_energy_thermodynamics.md).
+
+The [slab versus layered thermodynamics](../literated/slab_versus_layered_thermodynamics.md) example compares the two.
 
 ## The slab model
 

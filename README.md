@@ -9,7 +9,9 @@ ClimaSeaIce.jl is Julia software for simulating the freezing, melting, and horiz
 
 ## What ClimaSeaIce provides
 
-- Sea-ice thermodynamics for freezing, melting, conductive heat transfer, and surface and basal heat-flux parameterizations.
+- Sea-ice thermodynamics for freezing, melting, conductive heat transfer, and surface and basal heat-flux parameterizations,
+  with two vertical representations: a zero-layer slab, and a layered column that resolves the temperature and
+  salinity profiles through the ice, with fixed-salinity (Bitz–Lipscomb) and evolving-salinity (mushy) variants.
 - Sea-ice dynamics with explicit and split-explicit momentum solvers.
 - Multiple rheological closures, including viscous and elasto-visco-plastic options.
 - Support for standalone sea-ice models and models coupled to Oceananigans-based ocean simulations.
