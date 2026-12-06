@@ -7,8 +7,8 @@
 [![Aqua](https://juliatesting.github.io/Aqua.jl/dev/assets/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
 
 ClimaSeaIce.jl is Julia software for simulating the freezing, melting, and motion of sea ice on CPUs and GPUs.
-It is built on [Oceananigans.jl](https://github.com/CliMA/Oceananigans.jl), runs standalone, and provides the sea-ice
-component of the coupled Earth system models in [NumericalEarth.jl](https://github.com/NumericalEarth/NumericalEarth.jl).
+It is built on [Oceananigans.jl](https://github.com/CliMA/Oceananigans.jl), runs standalone, and can be coupled to
+ocean models built with Oceananigans.
 
 The [documentation](https://clima.github.io/ClimaSeaIceDocumentation/stable/) describes the physics and numerics,
 walks through the examples, and lists the API.
