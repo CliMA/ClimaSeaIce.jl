@@ -49,7 +49,7 @@ extended_external_variable(src, grid) = src
 
 function extended_external_variable(src::Field, grid)
     grids_match(src, grid) && return src
-    field = Field{Oceananigans.location(src)...}(grid; boundary_conditions = src.boundary_conditions)
+    field = Field{Oceananigans.location(src)...}(grid; boundary_conditions = src.boundary_conditions, indices = src.indices)
     interior(field) .= interior(src)
     return field
 end
@@ -60,6 +60,8 @@ function refresh_and_fill_external_field!(dst::Field, src)
     fill_halo_regions!(dst)
     return nothing
 end
+
+refresh_and_fill_external_field!(::ZeroField, ::ZeroField) = nothing
 
 materialize_stress(stress, grid) = extended_external_variable(stress, grid)
 
@@ -91,6 +93,8 @@ function materialize_free_surface(η₀, gravitational_acceleration, grid)
 end
 
 extended_surface_height(η₀, grid) = η₀
+
+extended_surface_height(::ZeroField, grid) = ZeroField(eltype(grid))
 
 function extended_surface_height(η₀::Field, grid)
     Oceananigans.location(η₀) === (Center, Center, Nothing) && grids_match(η₀, grid) && return η₀

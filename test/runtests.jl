@@ -43,6 +43,8 @@ if TEST_GROUP == "all" || TEST_GROUP == "timestepping"
     include("test_time_stepping.jl")
     include("test_free_surface_term.jl")
     include("test_immersed_active_cells.jl")
+    include("test_boundary_time_series.jl")
+    include("test_open_boundary_reservoir.jl")
 end
 
 if TEST_GROUP == "all" || TEST_GROUP == "vertical_grid"
@@ -68,6 +70,10 @@ end
 
 if TEST_GROUP == "all" || TEST_GROUP == "netcdf"
     include("test_netcdf_writer.jl")
+end
+
+if TEST_GROUP == "all" || TEST_GROUP == "extended_halo"
+    include("test_extended_halo_copies.jl")
 end
 
 if TEST_GROUP == "all" || TEST_GROUP == "distributed"

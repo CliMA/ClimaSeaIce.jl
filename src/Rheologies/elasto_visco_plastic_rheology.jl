@@ -3,7 +3,8 @@ using KernelAbstractions: @kernel, @index
 using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.DistributedComputations: synchronize_communication!
-using Oceananigans.Grids: AbstractGrid, surface_kernel_parameters
+using Oceananigans.Grids: AbstractGrid, Flat, topology, halo_size, surface_kernel_parameters
+using Oceananigans.Utils: worksize, get_active_cells_map
 
 using ClimaSeaIce: default_sea_ice_boundary_conditions
 
@@ -138,11 +139,31 @@ function ElastoViscoPlasticRheology(FT::DataType = Oceananigans.defaults.FloatTy
                                       pressure_formulation)
 end
 
+function evp_kernel_parameters(grid)
+    Sx, Sy, _ = worksize(grid)
+    TX, TY, _ = topology(grid)
+    Hx, Hy, _ = halo_size(grid)
+    single_column_grid = Sx == 1 && Sy == 1
+
+    if single_column_grid
+        return KernelParameters(1:1, 1:1)
+    end
+
+    # An immersed grid with a map of its active columns launches over that map
+    isnothing(get_active_cells_map(grid, Val(:xy))) || return surface_kernel_parameters(grid)
+
+    # Folded and connected topologies need halo-inclusive launches so the
+    # fold-adjacent EVP updates populate the rows used by stress diagnostics.
+    x_range = TX === Flat ? (1:Sx) : (-Hx+2:Sx+Hx-1)
+    y_range = TY === Flat ? (1:Sy) : (-Hy+2:Sy+Hy-1)
+    return KernelParameters(x_range, y_range)
+end
+
 # Extend Auxiliaries to hold auxiliaries for the ElastoViscoPlasticRheology
 function Auxiliaries(r::ElastoViscoPlasticRheology, grid::AbstractGrid)
 
     arch       = architecture(grid)
-    parameters = surface_kernel_parameters(grid)
+    parameters = evp_kernel_parameters(grid)
 
     σ₁₁ = Field{Center, Center, Nothing}(grid)
     σ₂₂ = Field{Center, Center, Nothing}(grid)
@@ -163,7 +184,7 @@ function Auxiliaries(r::ElastoViscoPlasticRheology, grid::AbstractGrid)
     _viscosity_kernel! = configure_kernel(arch, grid, parameters, _compute_evp_viscosities!)[1]
     _stresses_kernel!  = configure_kernel(arch, grid, parameters, _compute_evp_stresses!)[1]
 
-    parameters = KernelParameters(size(P.data)[1:2], P.data.offsets[1:2])
+    parameters = KernelParameters(axes(P.data, 1), axes(P.data, 2))
     _initialize_rhology! = configure_kernel(arch, grid, parameters, _initialize_evp_rhology!)[1]
 
     fields  = (; σ₁₁, σ₂₂, σ₁₂, ζᶠᶠᶜ, ζᶜᶜᶜ, Δ, α, uⁿ, vⁿ, P)
