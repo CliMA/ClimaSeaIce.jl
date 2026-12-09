@@ -9,7 +9,7 @@ using Oceananigans.Advection: FluxFormAdvection,
                               biased_interpolate_xᶠᶜᶜ,
                               biased_interpolate_yᶜᶠᶜ,
                               symmetric_interpolate_xᶠᶜᶜ,
-                              symmetric_interpolate_ycᶠᶜ,
+                              symmetric_interpolate_yᶜᶠᶜ,
                               conditional_flux_fcc,
                               conditional_flux_cfc
 
