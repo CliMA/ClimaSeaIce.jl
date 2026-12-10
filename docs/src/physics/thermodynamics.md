@@ -156,7 +156,7 @@ T_b = T_m(S, z_b) , \qquad z_b = - \frac{\rho_i h_i + \rho_s h_s}{\rho_w} ,
 ```
 
 where ``z_b`` is the height of the base of floating ice relative to the sea surface, set by the weight of the
-overlying ice and snow, and ``\rho_w`` is the `liquid_density` of [`PhaseTransitions`](@ref), the same density
+overlying ice and snow, and ``\rho_w`` is the `ocean_density` of [`PhaseTransitions`](@ref), the same density
 that sets the freeboard for snow-ice formation.
 
 This is appropriate when the ocean mixed layer is well-mixed and maintains thermal
