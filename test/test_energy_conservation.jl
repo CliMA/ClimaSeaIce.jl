@@ -148,7 +148,8 @@ end
     return Q
 end
 
-function partial_cover_energy_conservation_test(; ℵ₀ = 0.5, hs₀ = 0.15, melting = true)
+function partial_cover_energy_conservation_test(; ℵ₀ = 0.5, hs₀ = 0.15, hi₀ = 1.0, melting = true,
+                                                  Qb = melting ? -20.0 : -5.0, Δt = 600.0, Nsteps = 200)
     grid = RectilinearGrid(size=(), topology=(Flat, Flat, Flat))
 
     Ta = melting ? 5.0 : -15.0
@@ -156,7 +157,6 @@ function partial_cover_energy_conservation_test(; ℵ₀ = 0.5, hs₀ = 0.15, me
     top_params = (coefficient = 1e-3 * 1.225 * 1004 * 5, temperature = Ta, record = top_record)
     top_heat_flux = FluxFunction(recording_per_cell_flux; parameters = top_params)
 
-    Qb = melting ? -20.0 : -5.0
     bot_record = [0.0]
     bot_heat_flux = FluxFunction(bottom_recording_flux; parameters = (flux_value = Qb, record = bot_record))
 
@@ -169,15 +169,13 @@ function partial_cover_energy_conservation_test(; ℵ₀ = 0.5, hs₀ = 0.15, me
                         snow_thermodynamics = snow_thermo,
                         snowfall = 0)
 
-    set!(model, h = 1.0, ℵ = ℵ₀, hs = hs₀)
+    set!(model, h = hi₀, ℵ = ℵ₀, hs = hs₀)
 
     pt = model.phase_transitions
     ℒ  = latent_heat(pt, 0)
     ρi = @inbounds model.sea_ice_density[1, 1, 1]
     ρs = @inbounds model.snow_density[1, 1, 1]
 
-    Δt = 600.0
-    Nsteps = 200
     max_residual = 0.0
 
     for n in 1:Nsteps
@@ -227,5 +225,11 @@ end
 
     @testset "ℵ = 0.3, snow-covered freezing" begin
         @test partial_cover_energy_conservation_test(ℵ₀=0.3, hs₀=0.05, melting=false) < rtol
+    end
+
+    # The ice melts out from under the snow in one step; the snow the melt energy cannot remove must persist
+    @testset "ℵ = 0.5, ice melts out under snow" begin
+        @test partial_cover_energy_conservation_test(ℵ₀=0.5, hs₀=0.3, hi₀=0.1, melting=false,
+                                                     Qb=6000.0, Δt=3600.0, Nsteps=1) < rtol
     end
 end
