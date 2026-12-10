@@ -23,6 +23,13 @@ Two conventions coexist and must be treated consistently:
 - ``Q_{is}`` (column conductive flux ``(T_b - T_u) / R``, with ``R = h_s/k_s + h_i/k_i``) is intrinsically **per unit ice area**: the thermal resistance only
   applies where ice exists.
 
+## Sublimation
+
+The sublimation mass flux ``J^v`` (per-ice, positive upward) is taken from the snow first,
+``J^v_s = \min(J^v, \rho_s \, h_s^n / \Delta t)``, which thins the snow before it melts. The remainder ``J^v - J^v_s``
+removes ice at the per-cell volume rate ``\aleph^n (J^v - J^v_s) / \rho_i``. Deposition (``J^v < 0``) adds snow. In the
+snow-surface energy balance below, ``h_s^n`` is the snow thickness after sublimation.
+
 ## Snow-surface energy balance
 
 The snow surface sits on the ice-covered fraction only, so the surface energy balance is a **per-ice** balance:
@@ -43,13 +50,13 @@ would otherwise suppress the snow melt rate.
 The slab mass balance and the `ProportionalEvolution` concentration rule are both linear in the end-of-step concentration ``\aleph^{n+1}``:
 
 ```math
-\partial_t V = \frac{(Q_{ui} + Q_s \, \aleph^{n+1}) - Q_{bi}}{\rho_i \, \mathscr{L}} \;\equiv\; \alpha + \beta \, \aleph^{n+1},
+\partial_t V = \frac{(Q_{ui} + Q_s \, \aleph^{n+1}) - Q_{bi}}{\rho_i \, \mathscr{L}} - \frac{\aleph^n (J^v - J^v_s)}{\rho_i} \;\equiv\; \alpha + \beta \, \aleph^{n+1},
 ```
 
 with
 
 ```math
-\alpha = \frac{Q_{ui} - Q_{bi}}{\rho_i \, \mathscr{L}}, \qquad
+\alpha = \frac{Q_{ui} - Q_{bi}}{\rho_i \, \mathscr{L}} - \frac{\aleph^n (J^v - J^v_s)}{\rho_i}, \qquad
 \beta  = \frac{Q_s}{\rho_i \, \mathscr{L}},
 ```
 
@@ -101,7 +108,7 @@ The ``Q_s`` cap ``\rho_s \, \mathscr{L} \, h_s^n / \Delta t`` keeps ``K \beta`` 
 
 The closed-form solves the implicit ``\aleph^{n+1}`` update but doesn't apply volume clipping, ridging, or pathological-case handling. After the
 solve, the kernel calls `ice_melt_freeze_tendency` once at the self-consistent ``Q_{ui}^{\mathrm{eff}} = Q_{ui} + Q_s \, \aleph^{n+1}`` and passes the resulting
-``\partial_t V`` through `ice_volume_update`, which handles:
+``\partial_t V``, less the ice sublimation, through `ice_volume_update`, which handles:
 
 - ``V^{n+1} = \max(0,\, V^n + \Delta t \, \partial_t V)`` when the ice melts completely
 - ridging cap ``\aleph^+ \to 1`` with compensating thickness adjustment
