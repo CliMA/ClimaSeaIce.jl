@@ -173,12 +173,12 @@ end
     Jᵛ = 1e-5 # kg m⁻² s⁻¹ per unit ice area
     ℵ  = 0.5
 
-    function stepped_column(sublimation, snow_thickness)
+    function stepped_column(sublimation, snow_thickness; h = 1, bottom_heat_flux = 10)
         grid = RectilinearGrid(size=(), topology=(Flat, Flat, Flat))
         snow_thermodynamics = isnothing(snow_thickness) ? nothing : snow_slab_thermodynamics(grid)
         model = SeaIceModel(grid; snow_thermodynamics, sublimation,
-                            top_heat_flux = 100, bottom_heat_flux = 10, timestepper)
-        set!(model, h=1, ℵ=ℵ)
+                            top_heat_flux = 100, bottom_heat_flux, timestepper)
+        set!(model, h=h, ℵ=ℵ)
         isnothing(snow_thickness) || set!(model, hs=snow_thickness)
         time_step!(model, Δt)
 
@@ -223,6 +223,15 @@ end
 
         @test sublimating.Mi == reference.Mi
         @test sublimating.Ms - reference.Ms ≈ ℵ * Jᵛ * Δt
+        @test sublimating.exchange ≈ reference.exchange
+    end
+
+    @testset "Ice melts out under snow" begin
+        sublimating = stepped_column(Jᵛ, 0.3; h = 0.1, bottom_heat_flux = 6000)
+        reference = stepped_column(0, 0.3; h = 0.1, bottom_heat_flux = 6000)
+
+        @test reference.Mi + reference.Ms > 0
+        @test (sublimating.Mi + sublimating.Ms) - (reference.Mi + reference.Ms) ≈ -ℵ * Jᵛ * Δt
         @test sublimating.exchange ≈ reference.exchange
     end
 end

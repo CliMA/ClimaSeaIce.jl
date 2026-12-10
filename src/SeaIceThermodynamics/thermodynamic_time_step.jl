@@ -286,7 +286,9 @@ end
     # Snow-ice formation (flooding when freeboard is negative).
     hiⁿ⁺¹, hs⁺ = snow_ice_formation(hiⁿ⁺¹, hs⁺, ρi, ρs, phase_transitions.liquid_density)
 
-    # Reset snow when no ice
+    # Frozen mass the melt energy cannot remove stays as ice when the ice melts out under snow
+    Vsˢ = Vsⁿ - ℵⁿ * Δt * snow_sublimation / ρs
+    hiⁿ⁺¹, ℵⁿ⁺¹ = melted_out_snow_to_ice(hiⁿ⁺¹, ℵⁿ⁺¹, ℵⁿ, Viⁿ, Vsˢ, ρi, ρs, α, Δt)
     hs⁺ = ifelse(ℵⁿ⁺¹ ≤ 0, zero(hs⁺), hs⁺)
 
     @inbounds ice_concentration[i, j, 1] = ℵⁿ⁺¹
@@ -338,6 +340,15 @@ const FTS = Union{FieldTimeSeries, GPUAdaptedFieldTimeSeries}
 @inline function snow_accumulation(i, j, snowfall, ρs, ℵ, clock)
     Ps = get_precipitation(i, j, snowfall, clock) # kg m⁻² s⁻¹
     return ifelse(ℵ > 0, Ps / ρs, zero(ρs))
+end
+
+@inline function melted_out_snow_to_ice(hi, ℵ, ℵⁿ, Viⁿ, Vs, ρi, ρs, α, Δt)
+    melted_out = (ℵ ≤ 0) & (Vs > 0)
+    Mʳ = max(zero(Viⁿ), ρi * Viⁿ + ρs * Vs + ρi * α * Δt)
+    keep = melted_out & (Mʳ > 0)
+    hi⁺ = ifelse(keep, Mʳ / (ρi * ℵⁿ), hi)
+    ℵ⁺  = ifelse(keep, ℵⁿ, ℵ)
+    return (hi⁺, ℵ⁺)
 end
 
 @inline function snow_ice_formation(hi, hs, ρi, ρs, ρw)
