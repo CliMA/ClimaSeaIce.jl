@@ -3,8 +3,8 @@ using KernelAbstractions: @kernel, @index
 using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.DistributedComputations: synchronize_communication!
-using Oceananigans.Grids: AbstractGrid, Flat, topology, halo_size
-using Oceananigans.Utils: worksize
+using Oceananigans.Grids: AbstractGrid, Flat, topology, halo_size, surface_kernel_parameters
+using Oceananigans.Utils: worksize, get_active_cells_map
 
 using ClimaSeaIce: default_sea_ice_boundary_conditions
 
@@ -148,6 +148,9 @@ function evp_kernel_parameters(grid)
     if single_column_grid
         return KernelParameters(1:1, 1:1)
     end
+
+    # An immersed grid with a map of its active columns launches over that map
+    isnothing(get_active_cells_map(grid, Val(:xy))) || return surface_kernel_parameters(grid)
 
     # Folded and connected topologies need halo-inclusive launches so the
     # fold-adjacent EVP updates populate the rows used by stress diagnostics.
