@@ -23,7 +23,8 @@ example_scripts = [
     "marginal_ice_advection.jl",
     "landfast_sea_ice.jl",
     "ice_advected_past_an_obstacle.jl",
-    "arctic_basin_seasonal_cycle.jl"
+    "arctic_basin_seasonal_cycle.jl",
+    "antarctic_slope_current_model.jl"
 ]
 
 for filename in example_scripts
@@ -41,7 +42,8 @@ example_pages = [
     "Marginal sea ice advection" => "literated/marginal_ice_advection.md",
     "Landfast sea ice" => "literated/landfast_sea_ice.md",
     "Ice advected past an obstacle" => "literated/ice_advected_past_an_obstacle.md",
-    "Arctic basin seasonal cycle" => "literated/arctic_basin_seasonal_cycle.md"
+    "Arctic basin seasonal cycle" => "literated/arctic_basin_seasonal_cycle.md",
+    "Antarctic Slope Current" => "literated/antarctic_slope_current_model.md"
 ]
 
 #####
