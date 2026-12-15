@@ -234,7 +234,7 @@ end
     # concentration rule is also linear in ∂t_V, so the fixed point
     #   ∂t_V = α + β·ℵⁿ⁺¹,    α = (Qui − Qbi) / (ρᵢℒ),  β = Qs/(ρᵢℒ)
     #   ℵⁿ⁺¹ = ℵⁿ + K·∂t_V,   K = Δt · C,
-    #   C = ℵⁿ/(2hⁿ) (melt)  or  (1−ℵⁿ)/hᶜ (freeze)
+    #   C = 1/(2hⁿ) (melt)  or  (1−ℵⁿ)/hᶜ (freeze)
     # has the explicit solution  ℵⁿ⁺¹ = (ℵⁿ + K·α) / (1 − K·β).
     # Solve both branches and pick the one with sign(∂t_𝓋(ℵⁿ⁺¹)) consistent
     # with its branch assumption.
@@ -247,7 +247,7 @@ end
     α = (Qui - Qbi) / ρiℒ - ice_sublimation # ice-content-per-area rate (∂t_𝓋, m/s)
     β = Qs / ρiℒ           # coefficient on ℵⁿ⁺¹
 
-    Cᵐ = ifelse(hiⁿ > zero(hiⁿ), ℵⁿ / (2 * hiⁿ), zero(hiⁿ))
+    Cᵐ = ifelse(hiⁿ > zero(hiⁿ), 1 / (2 * hiⁿ), zero(hiⁿ))
     Cᶠ = ifelse(hᶜ  > zero(hᶜ),  (1 - ℵⁿ) / hᶜ,  zero(hᶜ))
     Kᵐ = Δt * Cᵐ
     Kᶠ = Δt * Cᶠ
@@ -367,7 +367,7 @@ end
     melting  = (∂t_𝓋 < 0) # Melting
 
     ∂t_ℵᶠ = (1 - ℵⁿ) /  hᶜ * ∂t_𝓋 * freezing
-    ∂t_ℵᵐ =      ℵⁿ  / 2hⁿ * ∂t_𝓋 * melting
+    ∂t_ℵᵐ =        1 / 2hⁿ * ∂t_𝓋 * melting
 
     # Update concentration accordingly
     ℵ⁺ = ℵⁿ + Δt * (∂t_ℵᶠ + ∂t_ℵᵐ)
