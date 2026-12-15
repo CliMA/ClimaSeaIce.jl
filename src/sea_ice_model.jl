@@ -317,13 +317,12 @@ function Oceananigans.Fields.set!(model::SIM; h=nothing, ℵ=nothing, hs=nothing
         set!(model.snow_thickness, hs)
     end
 
-    !isnothing(h) && sync_column_grid_interfaces!(model.ice_thermodynamics, model.grid, model.ice_thickness)
+    if !isnothing(h) && model.ice_thermodynamics isa ColumnEnergyThermodynamics
+        initialize_column_interfaces!(model.grid, model.ice_thickness)
+    end
 
     return nothing
 end
-
-sync_column_grid_interfaces!(ice_thermodynamics, grid, ice_thickness) = nothing
-sync_column_grid_interfaces!(::ColumnEnergyThermodynamics, grid, ice_thickness) = initialize_column_interfaces!(grid, ice_thickness)
 
 Oceananigans.Fields.set!(model::SIM, new_clock::Clock) = set!(model.clock, new_clock)
 

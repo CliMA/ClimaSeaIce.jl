@@ -102,14 +102,14 @@ function run_melting_in_spring(specs)
     )
 
     @inline function sensible_heat_flux(i, j, grid, Tu, clock, fields, parameters)
-        Cs = parameters.transfer_coefficient
-        rho_a = parameters.atmosphere_density
-        c_a = parameters.atmosphere_heat_capacity
-        T_a = parameters.atmosphere_temperature
-        u_a = parameters.atmosphere_wind_speed
-        area_fraction = fields.ℵ[i, j, 1]
+        Cₛ = parameters.transfer_coefficient
+        ρₐ = parameters.atmosphere_density
+        cₐ = parameters.atmosphere_heat_capacity
+        Tₐ = parameters.atmosphere_temperature
+        uₐ = parameters.atmosphere_wind_speed
+        ℵ = fields.ℵ[i, j, 1]
 
-        return Cs * rho_a * c_a * u_a * (Tu - T_a) * area_fraction
+        return Cₛ * ρₐ * cₐ * uₐ * (Tu - Tₐ) * ℵ
     end
 
     aerodynamic_flux = FluxFunction(sensible_heat_flux; parameters)
@@ -127,7 +127,7 @@ function run_melting_in_spring(specs)
                                   snow_thermodynamics)
     set!(snowy_ice_model, h = 1, ℵ = 1, hs = initial_snow_thickness)
 
-    delta_t = 10minute
+    Δt = 10minute
     output_interval = 6hours
 
     bare_series = NamedTuple[]
@@ -162,12 +162,12 @@ function run_melting_in_spring(specs)
         ))
     end
 
-    bare_simulation = Simulation(bare_ice_model, Δt = delta_t, stop_time = 30days)
+    bare_simulation = Simulation(bare_ice_model; Δt, stop_time = 30days)
     bare_simulation.callbacks[:save] = Callback(accumulate_bare, TimeInterval(output_interval))
     accumulate_bare(bare_simulation)
     run!(bare_simulation)
 
-    snow_simulation = Simulation(snowy_ice_model, Δt = delta_t, stop_time = 30days)
+    snow_simulation = Simulation(snowy_ice_model; Δt, stop_time = 30days)
     snow_simulation.callbacks[:save] = Callback(accumulate_snow, TimeInterval(output_interval))
     accumulate_snow(snow_simulation)
     run!(snow_simulation)
@@ -181,12 +181,12 @@ function run_melting_in_spring(specs)
         for column in eachindex(forcing_values)
             push!(timeseries_rows, (
                 kind = "bare",
-                forcing_wm2 = forcing_values[column],
+                forcing = forcing_values[column],
                 time_days = entry.time_days,
-                h_m = entry.h[column],
-                a = entry.a[column],
-                tsfc_c = entry.T[column],
-                hs_m = 0.0,
+                thickness = entry.h[column],
+                concentration = entry.a[column],
+                surface_temperature = entry.T[column],
+                snow_thickness = 0.0,
             ))
         end
     end
@@ -195,31 +195,31 @@ function run_melting_in_spring(specs)
         for column in eachindex(forcing_values)
             push!(timeseries_rows, (
                 kind = "snow",
-                forcing_wm2 = forcing_values[column],
+                forcing = forcing_values[column],
                 time_days = entry.time_days,
-                h_m = entry.h[column],
-                a = entry.a[column],
-                tsfc_c = entry.T[column],
-                hs_m = entry.hs[column],
+                thickness = entry.h[column],
+                concentration = entry.a[column],
+                surface_temperature = entry.T[column],
+                snow_thickness = entry.hs[column],
             ))
         end
     end
 
     for column in eachindex(forcing_values)
-        t_bare = [entry.time_days for entry in bare_series]
-        t_snow = [entry.time_days for entry in snow_series]
-        bare_meltout_day = first_meltout_day(t_bare, [entry.h[column] for entry in bare_series])
-        snow_meltout_day = first_meltout_day(t_snow, [entry.h[column] for entry in snow_series])
+        bare_times = [entry.time_days for entry in bare_series]
+        snow_times = [entry.time_days for entry in snow_series]
+        bare_meltout_day = first_meltout_day(bare_times, [entry.h[column] for entry in bare_series])
+        snow_meltout_day = first_meltout_day(snow_times, [entry.h[column] for entry in snow_series])
 
         push!(summary_rows, (
-            forcing_wm2 = forcing_values[column],
-            bare_final_h_m = final_bare.h[column],
-            snow_final_h_m = final_snow.h[column],
-            bare_final_a = final_bare.a[column],
-            snow_final_a = final_snow.a[column],
-            snow_final_hs_m = final_snow.hs[column],
-            bare_min_a = minimum(entry.a[column] for entry in bare_series),
-            snow_min_a = minimum(entry.a[column] for entry in snow_series),
+            forcing = forcing_values[column],
+            bare_final_thickness = final_bare.h[column],
+            snow_final_thickness = final_snow.h[column],
+            bare_final_concentration = final_bare.a[column],
+            snow_final_concentration = final_snow.a[column],
+            final_snow_thickness = final_snow.hs[column],
+            bare_minimum_concentration = minimum(entry.a[column] for entry in bare_series),
+            snow_minimum_concentration = minimum(entry.a[column] for entry in snow_series),
             bare_meltout_day = bare_meltout_day,
             snow_meltout_day = snow_meltout_day,
             snow_delays_meltout = snow_meltout_day >= bare_meltout_day,
@@ -264,19 +264,19 @@ function run_arctic_basin_seasonal_cycle(specs)
     tabulated_sensible  = -[1.18, 0.76, 0.72, 0.29, -0.45, -0.39, -0.30, -0.40, -0.17, 0.1, 0.56, 0.79] .* 1e4
     tabulated_latent    = -[0, -0.02, -0.03, -0.09, -0.46, -0.70, -0.64, -0.66, -0.39, -0.19, -0.01, -0.01] .* 1e4
 
-    nmonths = 12
-    month_days = 30
-    year_days = month_days * nmonths
-    times_days = collect(15:30:(year_days - 15))
-    times = times_days .* day
+    months_per_year = 12
+    days_per_month = 30
+    days_per_year = days_per_month * months_per_year
+    sampling_days = collect(15:30:(days_per_year - 15))
+    times = sampling_days .* day
 
     emissivity = 1.0
     kcal_to_joules = 4184.0
 
-    tabulated_shortwave .*= kcal_to_joules / (month_days * days)
-    tabulated_longwave  .*= kcal_to_joules / (month_days * days) .* emissivity
-    tabulated_sensible  .*= kcal_to_joules / (month_days * days)
-    tabulated_latent    .*= kcal_to_joules / (month_days * days)
+    tabulated_shortwave .*= kcal_to_joules / (days_per_month * days)
+    tabulated_longwave  .*= kcal_to_joules / (days_per_month * days) .* emissivity
+    tabulated_sensible  .*= kcal_to_joules / (days_per_month * days)
+    tabulated_latent    .*= kcal_to_joules / (days_per_month * days)
 
     Rs = FieldTimeSeries{Nothing, Nothing, Nothing}(grid, times; time_indexing = Oceananigans.OutputReaders.Cyclical())
     Rl = FieldTimeSeries{Nothing, Nothing, Nothing}(grid, times; time_indexing = Oceananigans.OutputReaders.Cyclical())
@@ -301,14 +301,14 @@ function run_arctic_basin_seasonal_cycle(specs)
         return Q * (1 - albedo)
     end
 
-    sigma = 5.67e-8 * 1.02
+    σ = 5.67e-8 * 1.02
 
-    Q_shortwave = FluxFunction(linearly_interpolate_solar_flux, parameters = Rs)
-    Q_longwave  = FluxFunction(linearly_interpolate_flux, parameters = Rl)
-    Q_sensible  = FluxFunction(linearly_interpolate_flux, parameters = Qs)
-    Q_latent    = FluxFunction(linearly_interpolate_flux, parameters = Ql)
-    Q_emission  = RadiativeEmission(emissivity = emissivity, stefan_boltzmann_constant = sigma)
-    top_heat_flux = (Q_shortwave, Q_longwave, Q_sensible, Q_latent, Q_emission)
+    shortwave_flux = FluxFunction(linearly_interpolate_solar_flux, parameters = Rs)
+    longwave_flux  = FluxFunction(linearly_interpolate_flux, parameters = Rl)
+    sensible_flux  = FluxFunction(linearly_interpolate_flux, parameters = Qs)
+    latent_flux    = FluxFunction(linearly_interpolate_flux, parameters = Ql)
+    emission  = RadiativeEmission(emissivity = emissivity, stefan_boltzmann_constant = σ)
+    top_heat_flux = (shortwave_flux, longwave_flux, sensible_flux, latent_flux, emission)
 
     model = SeaIceModel(grid; top_heat_flux)
     set!(model, h = 0.3, ℵ = 1)
@@ -339,37 +339,37 @@ function run_arctic_basin_seasonal_cycle(specs)
 
     t = [entry.time_days for entry in series]
 
-    final_year_start = last(t) - year_days
-    previous_year_start = final_year_start - year_days
+    final_year_start = last(t) - days_per_year
+    previous_year_start = final_year_start - days_per_year
 
     final_year = [entry for entry in series if final_year_start <= entry.time_days <= last(t)]
     previous_year = [entry for entry in series if previous_year_start <= entry.time_days < final_year_start]
 
     sample_count = min(length(final_year), length(previous_year))
-    final_h = [final_year[i].h for i in 1:sample_count]
-    previous_h = [previous_year[end - sample_count + i].h for i in 1:sample_count]
-    final_T = [final_year[i].T for i in 1:sample_count]
-    previous_T = [previous_year[end - sample_count + i].T for i in 1:sample_count]
+    final_year_thickness = [final_year[i].h for i in 1:sample_count]
+    previous_year_thickness = [previous_year[end - sample_count + i].h for i in 1:sample_count]
+    final_year_temperature = [final_year[i].T for i in 1:sample_count]
+    previous_year_temperature = [previous_year[end - sample_count + i].T for i in 1:sample_count]
 
-    max_year_to_year_h_diff = maximum(abs.(final_h .- previous_h))
-    max_year_to_year_T_diff = maximum(abs.(final_T .- previous_T))
-    thickness_range = maximum(final_h) - minimum(final_h)
+    maximum_thickness_change = maximum(abs.(final_year_thickness .- previous_year_thickness))
+    maximum_temperature_change = maximum(abs.(final_year_temperature .- previous_year_temperature))
+    thickness_range = maximum(final_year_thickness) - minimum(final_year_thickness)
 
     summary_row = (
         years_simulated = years_simulated,
-        final_year_h_min_m = minimum(final_h),
-        final_year_h_max_m = maximum(final_h),
-        final_year_a_min = minimum(entry.a for entry in final_year),
-        final_year_a_max = maximum(entry.a for entry in final_year),
-        final_year_T_min_C = minimum(final_T),
-        final_year_T_max_C = maximum(final_T),
-        final_year_Q_min_W_m2 = minimum(entry.Q for entry in final_year),
-        final_year_Q_max_W_m2 = maximum(entry.Q for entry in final_year),
-        max_year_to_year_h_diff_m = max_year_to_year_h_diff,
-        max_year_to_year_T_diff_C = max_year_to_year_T_diff,
+        final_year_minimum_thickness = minimum(final_year_thickness),
+        final_year_maximum_thickness = maximum(final_year_thickness),
+        final_year_minimum_concentration = minimum(entry.a for entry in final_year),
+        final_year_maximum_concentration = maximum(entry.a for entry in final_year),
+        final_year_minimum_temperature = minimum(final_year_temperature),
+        final_year_maximum_temperature = maximum(final_year_temperature),
+        final_year_minimum_heat_flux = minimum(entry.Q for entry in final_year),
+        final_year_maximum_heat_flux = maximum(entry.Q for entry in final_year),
+        maximum_year_to_year_thickness_change = maximum_thickness_change,
+        maximum_year_to_year_temperature_change = maximum_temperature_change,
         seasonal_cycle_present = thickness_range > Float64(case_spec["minimum_seasonal_thickness_range_m"]),
-        quasi_equilibrated_thickness = max_year_to_year_h_diff < Float64(case_spec["maximum_year_to_year_thickness_diff_m"]),
-        quasi_equilibrated_temperature = max_year_to_year_T_diff < Float64(case_spec["maximum_year_to_year_temperature_diff_C"]),
+        quasi_equilibrated_thickness = maximum_thickness_change < Float64(case_spec["maximum_year_to_year_thickness_diff_m"]),
+        quasi_equilibrated_temperature = maximum_temperature_change < Float64(case_spec["maximum_year_to_year_temperature_diff_C"]),
     )
 
     summary_path = joinpath(RESULTS_DIR, case_spec["summary_csv"])
@@ -377,10 +377,10 @@ function run_arctic_basin_seasonal_cycle(specs)
     timeseries_path = joinpath(RESULTS_DIR, case_spec["timeseries_csv"])
     write_timeseries_csv(timeseries_path, [(
         time_days = entry.time_days,
-        h_m = entry.h,
-        a = entry.a,
-        tsfc_c = entry.T,
-        q_top_w_m2 = entry.Q,
+        thickness = entry.h,
+        concentration = entry.a,
+        surface_temperature = entry.T,
+        top_heat_flux = entry.Q,
     ) for entry in series])
 
     case_row = (
@@ -389,9 +389,9 @@ function run_arctic_basin_seasonal_cycle(specs)
         status = all((summary_row.seasonal_cycle_present,
                       summary_row.quasi_equilibrated_thickness,
                       summary_row.quasi_equilibrated_temperature)) ? "pass" : "fail",
-        final_year_thickness_range_m = thickness_range,
-        max_year_to_year_h_diff_m = max_year_to_year_h_diff,
-        max_year_to_year_T_diff_C = max_year_to_year_T_diff,
+        final_year_thickness_range = thickness_range,
+        maximum_year_to_year_thickness_change = maximum_thickness_change,
+        maximum_year_to_year_temperature_change = maximum_temperature_change,
         seasonal_cycle_present_status = format_bool(summary_row.seasonal_cycle_present),
         quasi_equilibrated_thickness_status = format_bool(summary_row.quasi_equilibrated_thickness),
         quasi_equilibrated_temperature_status = format_bool(summary_row.quasi_equilibrated_temperature),

@@ -45,36 +45,36 @@ function plot_melting_in_spring(specs)
     timeseries_path = joinpath(RESULTS_DIR, case_spec["timeseries_csv"])
     rows = read_csv_rows(timeseries_path)
 
-    forcing_values = sort(unique(row.forcing_wm2 for row in rows))
+    forcing_values = sort(unique(row.forcing for row in rows))
     colors = Makie.wong_colors()[1:length(forcing_values)]
     labels = [@sprintf("%g", forcing) for forcing in forcing_values]
 
-    fig = Figure(size = (1200, 1000))
-    ax_T = Axis(fig[1, 1], ylabel = "Surface temperature (C)",
+    figure = Figure(size = (1200, 1000))
+    temperature_axis = Axis(figure[1, 1], ylabel = "Surface temperature (C)",
                 title = "Surface temperature: bare (solid) vs snow-covered (dashed)")
-    ax_a = Axis(fig[2, 1], ylabel = "Ice concentration (-)",
+    concentration_axis = Axis(figure[2, 1], ylabel = "Ice concentration (-)",
                 title = "Ice concentration: bare (solid) vs snow-covered (dashed)")
-    ax_h = Axis(fig[3, 1], ylabel = "Ice thickness (m)",
+    thickness_axis = Axis(figure[3, 1], ylabel = "Ice thickness (m)",
                 title = "Ice thickness: bare (solid) vs snow-covered (dashed)")
-    ax_hs = Axis(fig[4, 1], xlabel = "Time (days)", ylabel = "Snow thickness (m)",
+    snow_thickness_axis = Axis(figure[4, 1], xlabel = "Time (days)", ylabel = "Snow thickness (m)",
                  title = "Snow thickness evolution")
 
     for (index, forcing) in enumerate(forcing_values)
-        bare = sort(filter(row -> row.kind == "bare" && row.forcing_wm2 == forcing, rows); by = row -> row.time_days)
-        snow = sort(filter(row -> row.kind == "snow" && row.forcing_wm2 == forcing, rows); by = row -> row.time_days)
+        bare = sort(filter(row -> row.kind == "bare" && row.forcing == forcing, rows); by = row -> row.time_days)
+        snow = sort(filter(row -> row.kind == "snow" && row.forcing == forcing, rows); by = row -> row.time_days)
 
-        lines!(ax_T, [row.time_days for row in bare], [row.tsfc_c for row in bare], color = colors[index], label = labels[index] * " W/m^2")
-        lines!(ax_T, [row.time_days for row in snow], [row.tsfc_c for row in snow], color = colors[index], linestyle = :dash)
-        lines!(ax_a, [row.time_days for row in bare], [row.a for row in bare], color = colors[index])
-        lines!(ax_a, [row.time_days for row in snow], [row.a for row in snow], color = colors[index], linestyle = :dash)
-        lines!(ax_h, [row.time_days for row in bare], [row.h_m for row in bare], color = colors[index])
-        lines!(ax_h, [row.time_days for row in snow], [row.h_m for row in snow], color = colors[index], linestyle = :dash)
-        lines!(ax_hs, [row.time_days for row in snow], [row.hs_m for row in snow], color = colors[index])
+        lines!(temperature_axis, [row.time_days for row in bare], [row.surface_temperature for row in bare], color = colors[index], label = labels[index] * " W/m^2")
+        lines!(temperature_axis, [row.time_days for row in snow], [row.surface_temperature for row in snow], color = colors[index], linestyle = :dash)
+        lines!(concentration_axis, [row.time_days for row in bare], [row.concentration for row in bare], color = colors[index])
+        lines!(concentration_axis, [row.time_days for row in snow], [row.concentration for row in snow], color = colors[index], linestyle = :dash)
+        lines!(thickness_axis, [row.time_days for row in bare], [row.thickness for row in bare], color = colors[index])
+        lines!(thickness_axis, [row.time_days for row in snow], [row.thickness for row in snow], color = colors[index], linestyle = :dash)
+        lines!(snow_thickness_axis, [row.time_days for row in snow], [row.snow_thickness for row in snow], color = colors[index])
     end
 
-    axislegend(ax_T, position = :rt)
+    axislegend(temperature_axis, position = :rt)
     figure_path = joinpath(RESULTS_DIR, case_spec["figure_png"])
-    save(figure_path, fig)
+    save(figure_path, figure)
     println("Wrote " * figure_path)
 end
 
@@ -83,19 +83,19 @@ function plot_arctic_basin_seasonal_cycle(specs)
     timeseries_path = joinpath(RESULTS_DIR, case_spec["timeseries_csv"])
     rows = sort(read_csv_rows(timeseries_path); by = row -> row.time_days)
 
-    fig = Figure(size = (1000, 1200))
-    axT = Axis(fig[1, 1], xlabel = "Time (days)", ylabel = "Top temperature (C)")
-    axh = Axis(fig[2, 1], xlabel = "Time (days)", ylabel = "Ice thickness (m)")
-    axa = Axis(fig[3, 1], xlabel = "Time (days)", ylabel = "Ice concentration (-)")
-    axQ = Axis(fig[4, 1], xlabel = "Time (days)", ylabel = "Top heat flux (W m^-2)")
+    figure = Figure(size = (1000, 1200))
+    temperature_axis = Axis(figure[1, 1], xlabel = "Time (days)", ylabel = "Top temperature (C)")
+    thickness_axis = Axis(figure[2, 1], xlabel = "Time (days)", ylabel = "Ice thickness (m)")
+    concentration_axis = Axis(figure[3, 1], xlabel = "Time (days)", ylabel = "Ice concentration (-)")
+    heat_flux_axis = Axis(figure[4, 1], xlabel = "Time (days)", ylabel = "Top heat flux (W m^-2)")
 
-    lines!(axT, [row.time_days for row in rows], [row.tsfc_c for row in rows])
-    lines!(axh, [row.time_days for row in rows], [row.h_m for row in rows])
-    lines!(axa, [row.time_days for row in rows], [row.a for row in rows])
-    lines!(axQ, [row.time_days for row in rows], [row.q_top_w_m2 for row in rows])
+    lines!(temperature_axis, [row.time_days for row in rows], [row.surface_temperature for row in rows])
+    lines!(thickness_axis, [row.time_days for row in rows], [row.thickness for row in rows])
+    lines!(concentration_axis, [row.time_days for row in rows], [row.concentration for row in rows])
+    lines!(heat_flux_axis, [row.time_days for row in rows], [row.top_heat_flux for row in rows])
 
     figure_path = joinpath(RESULTS_DIR, case_spec["figure_png"])
-    save(figure_path, fig)
+    save(figure_path, figure)
     println("Wrote " * figure_path)
 end
 

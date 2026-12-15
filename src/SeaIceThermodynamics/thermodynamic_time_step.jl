@@ -110,7 +110,7 @@ end
     @inbounds Jᵛ = sublimation[i, j, 1] # per-ice
     ∂t_𝓋 -= ℵⁿ * Jᵛ / ρi
 
-    hⁿ⁺¹, ℵⁿ⁺¹ = ice_volume_update(ice_thermodynamics, ∂t_𝓋, hⁿ, ℵⁿ, hᶜ, Δt)
+    hⁿ⁺¹, ℵⁿ⁺¹ = ice_volume_update(ice_thermodynamics.concentration_evolution, ∂t_𝓋, hⁿ, ℵⁿ, hᶜ, Δt)
 
     @inbounds begin
         ice_concentration[i, j, 1] = ℵⁿ⁺¹

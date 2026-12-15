@@ -1,39 +1,10 @@
-struct ColumnThermodynamicFields{E, S, T, LF, BS, TE, TS}
-    internal_energy :: E
-    bulk_salinity :: S
-    temperature :: T
-    liquid_fraction :: LF
-    brine_salinity :: BS
-    temperature_energy_derivative :: TE
-    temperature_salinity_derivative :: TS
-end
-
-struct ColumnAuxiliaryFields{K, DE, CS, I, RHS, A, B, C, ST, BF, SE}
-    thermal_conductivity :: K
-    effective_energy_diffusivity :: DE
-    salinity_coupling_diffusivity :: CS
-    shortwave_flux :: I
-    energy_rhs :: RHS
-    lower_diagonal :: A
-    diagonal :: B
-    upper_diagonal :: C
-    surface_temperature :: ST
-    bottom_external_flux :: BF
-    surface_start_energy :: SE
-end
-
-struct ColumnSolvers{ES, SS}
-    energy_solver :: ES
-    salinity_solver :: SS
-end
-
 """
     ColumnEnergyThermodynamics(grid; kwargs...)
 
 One-dimensional column thermodynamics with prognostic internal energy, prescribed or prognostic bulk salinity, and
 diagnostic temperature, liquid fraction, brine salinity, and thermodynamic derivatives.
 """
-struct ColumnEnergyThermodynamics{R, SC, ET, ST, SW, BC, F, A, SOL}
+struct ColumnEnergyThermodynamics{R, SC, ET, ST, SW, BC, F, A, S}
     relation :: R
     salinity_closure :: SC
     energy_transport :: ET
@@ -42,7 +13,7 @@ struct ColumnEnergyThermodynamics{R, SC, ET, ST, SW, BC, F, A, SOL}
     heat_boundary_conditions :: BC
     fields :: F
     auxiliary :: A
-    solvers :: SOL
+    solver :: S
 end
 
 Base.summary(::ColumnEnergyThermodynamics) = "ColumnEnergyThermodynamics"
@@ -56,40 +27,21 @@ function Base.show(io::IO, thermodynamics::ColumnEnergyThermodynamics)
     print(io, "└── shortwave_absorption: ", summary(thermodynamics.shortwave_absorption))
 end
 
-Adapt.@adapt_structure ColumnThermodynamicFields
-Adapt.@adapt_structure ColumnAuxiliaryFields
 Adapt.@adapt_structure ColumnEnergyThermodynamics
 
-column_thermodynamic_fields(grid) = ColumnThermodynamicFields((Field{Center, Center, Center}(grid) for _ in 1:7)...)
-
-function column_auxiliary_fields(grid)
-    face_fields = (Field{Center, Center, Face}(grid) for _ in 1:4)
-    center_fields = (Field{Center, Center, Center}(grid) for _ in 1:4)
-    surface_fields = (Field{Center, Center, Nothing}(grid) for _ in 1:3)
-    return ColumnAuxiliaryFields(face_fields..., center_fields..., surface_fields...)
-end
-
-settable_column_field_value(value) = value
-settable_column_field_value(profile::FixedDrainedIceSalinityProfile) = z -> salinity_at_normalized_height(profile, z)
-
-set_column_field!(field, value) = set!(field, settable_column_field_value(value))
-
-function initialize_salinity!(fields, salinity_closure)
-    profile = salinity_profile(salinity_closure)
-    isnothing(profile) || set_column_field!(fields.bulk_salinity, profile)
+# Functions are evaluated at the normalized height above the ice base, ζ ∈ [0, 1].
+function set_column_field!(field, value)
+    if value isa Function
+        grid = field.grid
+        Nz = size(grid, 3)
+        rᵇ = rnode(1, 1, 1, grid, Center(), Center(), Face())
+        ζ = [(rnode(1, 1, k, grid, Center(), Center(), Center()) - rᵇ) / grid.Lz for k in 1:Nz]
+        interior(field) .= on_architecture(architecture(grid), reshape(value.(ζ), 1, 1, Nz))
+    else
+        set!(field, value)
+    end
     return nothing
 end
-
-salinity_profile(::PrognosticBulkSalinity) = nothing
-salinity_profile(closure::PrescribedBulkSalinity) = closure.profile
-
-function column_solvers(grid, auxiliary)
-    solver = BatchedTridiagonalSolver(grid; auxiliary.lower_diagonal, auxiliary.diagonal, auxiliary.upper_diagonal,
-                                      tridiagonal_direction = ZDirection())
-    return ColumnSolvers(solver, solver)
-end
-
-default_column_heat_boundary_conditions() = (top = FluxBoundary(), bottom = FluxBoundary())
 
 function ColumnEnergyThermodynamics(grid;
                                     relation = QuadraticLiquidusEnergyRelation(eltype(grid)),
@@ -97,13 +49,37 @@ function ColumnEnergyThermodynamics(grid;
                                     energy_transport = ConductiveTemperatureTransport(eltype(grid)),
                                     salinity_transport = NoSalinityTransport(),
                                     shortwave_absorption = NoShortwaveAbsorption(),
-                                    heat_boundary_conditions = default_column_heat_boundary_conditions(),
-                                    fields = column_thermodynamic_fields(grid),
-                                    auxiliary = column_auxiliary_fields(grid),
-                                    solvers = column_solvers(grid, auxiliary))
-    initialize_salinity!(fields, salinity_closure)
+                                    heat_boundary_conditions = (top = FluxBoundary(), bottom = FluxBoundary()))
+
+    fields = (internal_energy                 = CenterField(grid),
+              bulk_salinity                   = CenterField(grid),
+              temperature                     = CenterField(grid),
+              liquid_fraction                 = CenterField(grid),
+              brine_salinity                  = CenterField(grid),
+              temperature_energy_derivative   = CenterField(grid),
+              temperature_salinity_derivative = CenterField(grid))
+
+    auxiliary = (thermal_conductivity          = ZFaceField(grid),
+                 effective_energy_diffusivity  = ZFaceField(grid),
+                 salinity_coupling_diffusivity = ZFaceField(grid),
+                 shortwave_flux                = ZFaceField(grid),
+                 rhs                           = CenterField(grid),
+                 lower_diagonal                = CenterField(grid),
+                 diagonal                      = CenterField(grid),
+                 upper_diagonal                = CenterField(grid),
+                 surface_temperature           = Field{Center, Center, Nothing}(grid),
+                 bottom_external_flux          = Field{Center, Center, Nothing}(grid),
+                 surface_start_energy          = Field{Center, Center, Nothing}(grid))
+
+    solver = BatchedTridiagonalSolver(grid; auxiliary.lower_diagonal, auxiliary.diagonal, auxiliary.upper_diagonal,
+                                      tridiagonal_direction = ZDirection())
+
+    if salinity_closure isa PrescribedBulkSalinity && !isnothing(salinity_closure.profile)
+        set_column_field!(fields.bulk_salinity, salinity_closure.profile)
+    end
+
     return ColumnEnergyThermodynamics(relation, salinity_closure, energy_transport, salinity_transport, shortwave_absorption,
-                                      heat_boundary_conditions, fields, auxiliary, solvers)
+                                      heat_boundary_conditions, fields, auxiliary, solver)
 end
 
 """
@@ -132,24 +108,31 @@ function Oceananigans.fields(thermodynamics::ColumnEnergyThermodynamics)
             temperature_salinity_derivative = Φ.temperature_salinity_derivative)
 end
 
-Oceananigans.prognostic_fields(thermodynamics::ColumnEnergyThermodynamics) = prognostic_fields(thermodynamics, thermodynamics.salinity_closure)
+function Oceananigans.prognostic_fields(thermodynamics::ColumnEnergyThermodynamics)
+    E = thermodynamics.fields.internal_energy
+    if thermodynamics.salinity_closure isa PrognosticBulkSalinity
+        return (; E, bulk_salinity = thermodynamics.fields.bulk_salinity)
+    else
+        return (; E)
+    end
+end
 
-Oceananigans.prognostic_fields(thermodynamics::ColumnEnergyThermodynamics, ::PrescribedBulkSalinity) = (; E = thermodynamics.fields.internal_energy)
+"""
+    set!(thermodynamics::ColumnEnergyThermodynamics; E, bulk_salinity, T)
 
-Oceananigans.prognostic_fields(thermodynamics::ColumnEnergyThermodynamics, ::PrognosticBulkSalinity) = (E = thermodynamics.fields.internal_energy, bulk_salinity = thermodynamics.fields.bulk_salinity)
-
-function Oceananigans.Fields.set!(thermodynamics::ColumnEnergyThermodynamics; internal_energy = nothing, bulk_salinity = nothing,
-                                  temperature = nothing, liquid_fraction = nothing, brine_salinity = nothing)
+Set the column fields from numbers, fields, or functions of the normalized height above the ice base, `ζ ∈ [0, 1]`.
+Setting `T` without `E` computes `E` from `T` and the bulk salinity; the diagnostic fields follow from `E` and the bulk
+salinity.
+"""
+function Oceananigans.Fields.set!(thermodynamics::ColumnEnergyThermodynamics; E = nothing, bulk_salinity = nothing, T = nothing)
     Φ = thermodynamics.fields
-    isnothing(internal_energy) || set_column_field!(Φ.internal_energy, internal_energy)
-    isnothing(bulk_salinity)   || set_column_field!(Φ.bulk_salinity, bulk_salinity)
-    isnothing(temperature)     || set_column_field!(Φ.temperature, temperature)
-    isnothing(liquid_fraction) || set_column_field!(Φ.liquid_fraction, liquid_fraction)
-    isnothing(brine_salinity)  || set_column_field!(Φ.brine_salinity, brine_salinity)
+    isnothing(E)             || set_column_field!(Φ.internal_energy, E)
+    isnothing(bulk_salinity) || set_column_field!(Φ.bulk_salinity, bulk_salinity)
+    isnothing(T)             || set_column_field!(Φ.temperature, T)
 
-    energy_from_temperature = !isnothing(temperature) && isnothing(internal_energy)
+    energy_from_temperature = !isnothing(T) && isnothing(E)
     energy_from_temperature && compute_column_internal_energy!(thermodynamics)
-    (energy_from_temperature || !isnothing(internal_energy)) && compute_column_thermodynamic_diagnostics!(thermodynamics)
+    (energy_from_temperature || !isnothing(E)) && compute_column_thermodynamic_diagnostics!(thermodynamics)
 
     return nothing
 end
@@ -162,4 +145,3 @@ function Oceananigans.restore_prognostic_state!(thermodynamics::ColumnEnergyTher
 end
 
 Oceananigans.restore_prognostic_state!(::ColumnEnergyThermodynamics, ::Nothing) = nothing
-

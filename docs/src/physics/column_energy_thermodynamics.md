@@ -64,10 +64,10 @@ using ClimaSeaIce.SeaIceThermodynamics:
 relation = QuadraticLiquidusEnergyRelation(Float64)
 E = internal_energy(relation, -10.0, 5.0)
 recovered_temperature = temperature(relation, E, 5.0)
-phi = liquid_fraction(relation, E, 5.0)
-brine_S = brine_salinity(relation, E, 5.0)
+ϕ = liquid_fraction(relation, E, 5.0)
+Sₗ = brine_salinity(relation, E, 5.0)
 
-abs(recovered_temperature + 10) < 1e-12 && 0 <= phi <= 1 && isfinite(brine_S)
+abs(recovered_temperature + 10) < 1e-12 && 0 <= ϕ <= 1 && isfinite(Sₗ)
 ```
 
 ## Transport Closures
@@ -271,7 +271,7 @@ thermodynamics = prescribed_salinity_enthalpy_thermodynamics(grid;
 model = SeaIceModel(grid; ice_thermodynamics = thermodynamics, top_heat_flux = 20)
 
 set!(model, h = 1, ℵ = 1)
-set!(thermodynamics; temperature = -5)
+set!(thermodynamics; T = -5)
 
 for _ in 1:24
     time_step!(model, 1hour)
@@ -307,7 +307,9 @@ is
 A [`MeltingConstrainedFluxBalance`](@ref) top boundary computes the surface residual by comparing the requested top
 flux to the flux required to bring the top cell to [`complete_melt_energy`](@ref). The applied energy flux warms the
 column and the residual, negative for melt, moves the surface interface. At a Dirichlet base the residual is the
-conductive flux into the base minus the ocean heat flux, and it moves the basal interface.
+conductive flux into the base minus the ocean heat flux, and it moves the basal interface. The `sublimation` mass flux of
+`SeaIceModel` removes ice at the surface. The concentration update splits the total volume change between thickness and
+concentration, and the two interfaces share the resulting thickness change in proportion to their own volume changes.
 
 ## Validation
 

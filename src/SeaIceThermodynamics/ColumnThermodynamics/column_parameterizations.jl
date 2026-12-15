@@ -1,7 +1,8 @@
 """
     PrescribedBulkSalinity(profile=nothing)
 
-Closure indicating that bulk salinity is prescribed. `profile` may be any value accepted by `set!` for an Oceananigans field.
+Closure indicating that bulk salinity is prescribed. `profile` is a number, a field, or a function of the normalized
+height above the ice base, `ζ ∈ [0, 1]`.
 """
 struct PrescribedBulkSalinity{P}
     profile :: P
@@ -28,12 +29,11 @@ struct MaykutUntersteinerConductivity{FT}
     fresh_ice_conductivity :: FT
     salinity_coefficient :: FT
     minimum_conductivity :: FT
-    temperature_floor :: FT
 end
 
 function MaykutUntersteinerConductivity(FT::DataType=Oceananigans.defaults.FloatType; fresh_ice_conductivity = 2.03, salinity_coefficient = 0.13,
-                                        minimum_conductivity = 0.10, temperature_floor = 1e-11)
-    return MaykutUntersteinerConductivity{FT}(fresh_ice_conductivity, salinity_coefficient, minimum_conductivity, temperature_floor)
+                                        minimum_conductivity = 0.10)
+    return MaykutUntersteinerConductivity{FT}(fresh_ice_conductivity, salinity_coefficient, minimum_conductivity)
 end
 
 Base.summary(::MaykutUntersteinerConductivity) = "MaykutUntersteinerConductivity"
@@ -47,12 +47,11 @@ struct BubblyBrineConductivity{FT}
     ice_density :: FT
     pure_ice_density :: FT
     minimum_conductivity :: FT
-    temperature_floor :: FT
 end
 
 function BubblyBrineConductivity(FT::DataType=Oceananigans.defaults.FloatType; ice_density = 917, pure_ice_density = 917,
-                                 minimum_conductivity = 0.10, temperature_floor = 1e-11)
-    return BubblyBrineConductivity{FT}(ice_density, pure_ice_density, minimum_conductivity, temperature_floor)
+                                 minimum_conductivity = 0.10)
+    return BubblyBrineConductivity{FT}(ice_density, pure_ice_density, minimum_conductivity)
 end
 
 Base.summary(::BubblyBrineConductivity) = "BubblyBrineConductivity"
@@ -60,13 +59,13 @@ Base.summary(::BubblyBrineConductivity) = "BubblyBrineConductivity"
 @inline ice_thermal_conductivity(conductivity::Number, T, S) = conductivity
 
 @inline function ice_thermal_conductivity(conductivity::MaykutUntersteinerConductivity, T, S)
-    T⁻ = min(-conductivity.temperature_floor, T)
+    T⁻ = min(T, - oftype(T, 1e-11)) # keeps S / T finite as T → 0
     K = conductivity.fresh_ice_conductivity + conductivity.salinity_coefficient * S / T⁻
     return max(K, conductivity.minimum_conductivity)
 end
 
 @inline function ice_thermal_conductivity(conductivity::BubblyBrineConductivity, T, S)
-    T⁻ = min(-conductivity.temperature_floor, T)
+    T⁻ = min(T, - oftype(T, 1e-11)) # keeps S / T finite as T → 0
     K = conductivity.ice_density / conductivity.pure_ice_density * (2.11 - 0.011 * T + 0.09 * S / T⁻)
     return max(K, conductivity.minimum_conductivity)
 end
