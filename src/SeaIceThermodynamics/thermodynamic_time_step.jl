@@ -110,7 +110,7 @@ end
     @inbounds Jᵛ = sublimation[i, j, 1] # per-ice
     ∂t_𝓋 -= ℵⁿ * Jᵛ / ρi
 
-    hⁿ⁺¹, ℵⁿ⁺¹ = ice_volume_update(ice_thermodynamics, ∂t_𝓋, hⁿ, ℵⁿ, hᶜ, Δt)
+    hⁿ⁺¹, ℵⁿ⁺¹ = ice_volume_update(ice_thermodynamics.concentration_evolution, ∂t_𝓋, hⁿ, ℵⁿ, hᶜ, Δt)
 
     @inbounds begin
         ice_concentration[i, j, 1] = ℵⁿ⁺¹
@@ -273,7 +273,7 @@ end
                                     Quiᵉᶠᶠ, Qbi,
                                     clock, model_fields) - ice_sublimation
 
-    hiⁿ⁺¹, ℵⁿ⁺¹ = ice_volume_update(ice_thermodynamics, ∂t_𝓋, hiⁿ, ℵⁿ, hᶜ, Δt)
+    hiⁿ⁺¹, ℵⁿ⁺¹ = ice_volume_update(ice_thermodynamics.concentration_evolution, ∂t_𝓋, hiⁿ, ℵⁿ, hᶜ, Δt)
 
     # Conserve snow volume when concentration changes: new ice has no snow,
     # so hs adjusts to keep hs * ℵ constant (analogous to how ice tracks hi * ℵ).
@@ -308,12 +308,12 @@ end
 ##### Shared helper functions
 #####
 
-@inline function ice_volume_update(ice_thermodynamics, ∂t_𝓋, hⁿ, ℵⁿ, hᶜ, Δt)
+@inline function ice_volume_update(concentration_evolution, ∂t_𝓋, hⁿ, ℵⁿ, hᶜ, Δt)
     𝓋ⁿ⁺¹ = hⁿ * ℵⁿ + Δt * ∂t_𝓋
     𝓋ⁿ⁺¹ = max(zero(𝓋ⁿ⁺¹), 𝓋ⁿ⁺¹)
 
     ∂t_𝓋 = (𝓋ⁿ⁺¹ - hⁿ * ℵⁿ) / Δt
-    ℵ⁺   = concentration_thermodynamic_step(ice_thermodynamics.concentration_evolution, ∂t_𝓋, ℵⁿ, hⁿ, hᶜ, Δt)
+    ℵ⁺   = concentration_thermodynamic_step(concentration_evolution, ∂t_𝓋, ℵⁿ, hⁿ, hᶜ, Δt)
     h⁺   = 𝓋ⁿ⁺¹ / ℵ⁺
 
     # Treat pathological cases

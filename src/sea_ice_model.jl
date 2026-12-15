@@ -11,9 +11,10 @@ using Oceananigans.TimeSteppers: TimeStepper
 using Oceananigans.Utils: prettysummary
 
 using .SeaIceDynamics: materialize_solver, maybe_extended_grid
-using .SeaIceThermodynamics: PrescribedTemperature, FluxFunction,
+using .SeaIceThermodynamics: PrescribedTemperature, FluxFunction, SlabThermodynamics,
                              PhaseTransitions, internal_flux_function,
-                             writable_top_surface_temperature
+                             writable_top_surface_temperature,
+                             ColumnEnergyThermodynamics, initialize_column_interfaces!
 using .SeaIceThermodynamics.HeatBoundaryConditions: flux_summary
 
 @inline instantiate(T::DataType) = T()
@@ -223,6 +224,8 @@ function SeaIceModel(grid;
         merge(prognostic_fields, (; S = ice_salinity))
     end
 
+    thermodynamic_prognostic_fields = component_prognostic_fields(ice_thermodynamics)
+    prognostic_fields = merge(prognostic_fields, thermodynamic_prognostic_fields)
     prognostic_fields = isnothing(dynamics) ? prognostic_fields : merge(prognostic_fields, velocities)
 
     # TODO: should we have ice thickness and concentration as part of the tracers or
@@ -239,7 +242,7 @@ function SeaIceModel(grid;
 
     if !isnothing(ice_thermodynamics)
         if isnothing(top_heat_flux)
-            if isnothing(snow_thermodynamics) &&
+            if isnothing(snow_thermodynamics) && ice_thermodynamics isa SlabThermodynamics &&
                ice_thermodynamics.heat_boundary_conditions.top isa PrescribedTemperature
                 # Default: external top flux is in equilibrium with internal fluxes.
                 # Build a FluxFunction wrapper using the model's shared phase transitions.
@@ -312,6 +315,10 @@ function Oceananigans.Fields.set!(model::SIM; h=nothing, ℵ=nothing, hs=nothing
             throw(ArgumentError("Cannot set snow thickness `hs` on a SeaIceModel without snow (model.snow_thickness is nothing)."))
         end
         set!(model.snow_thickness, hs)
+    end
+
+    if !isnothing(h) && model.ice_thermodynamics isa ColumnEnergyThermodynamics
+        initialize_column_interfaces!(model.grid, model.ice_thickness)
     end
 
     return nothing
