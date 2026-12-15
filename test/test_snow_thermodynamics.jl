@@ -123,6 +123,29 @@ end
     @test hs⁺ < hs
 end
 
+@testset "Flooding threshold uses the ocean density" begin
+    grid = RectilinearGrid(size=(), topology=(Flat, Flat, Flat))
+
+    # Floods in fresh water but floats in seawater: (ρʷ - ρⁱ) / ρˢ < hs / hi < (ρᵒ - ρⁱ) / ρˢ
+    hi = 1.0
+    hs = (1013 - 900) / 330 * hi
+
+    function flooded_snow(ocean_density)
+        model = SeaIceModel(grid;
+                            sea_ice_density = 900,
+                            snow_density = 330,
+                            phase_transitions = PhaseTransitions(; ocean_density),
+                            ice_thermodynamics = SlabThermodynamics(grid; top_heat_boundary_condition = PrescribedTemperature(-5.0)),
+                            snow_thermodynamics = snow_slab_thermodynamics(grid))
+        set!(model, h=hi, ℵ=1, hs=hs)
+        time_step!(model, 1)
+        return hs - first(interior(model.snow_thickness))
+    end
+
+    @test flooded_snow(1026)  < 1e-6
+    @test flooded_snow(999.8) > 1e-2
+end
+
 @testset "Snowfall accumulation" begin
     grid = RectilinearGrid(size=(), topology=(Flat, Flat, Flat))
 
@@ -247,7 +270,7 @@ end
 
     phase_transitions = bare_ice.phase_transitions
     liquidus = phase_transitions.liquidus
-    ρw = phase_transitions.liquid_density
+    ρw = phase_transitions.ocean_density
     Tb(model) = bottom_temperature(1, 1, grid, bottom_heat_boundary_condition, phase_transitions, Oceananigans.fields(model))
 
     # The base of floating ice sits at the depth where the water carries the weight of the ice and snow above it
