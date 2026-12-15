@@ -1,6 +1,7 @@
 module SeaIceThermodynamics
 
 export SlabThermodynamics,
+       OpenWaterProportionalEvolution,
        snow_slab_thermodynamics,
        sea_ice_slab_thermodynamics,
        PhaseTransitions,
@@ -182,6 +183,7 @@ end
 include("HeatBoundaryConditions/HeatBoundaryConditions.jl")
 
 using Oceananigans.Fields: field, Field, Center, ConstantField
+using Oceananigans.Grids: AbstractGrid
 
 using .HeatBoundaryConditions: IceWaterThermalEquilibrium, MeltingConstrainedFluxBalance,
                                RadiativeEmission, FluxFunction, PrescribedTemperature,

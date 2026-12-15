@@ -81,6 +81,9 @@ Defining ``K = \Delta t \, C``, the fixed point ``\aleph^{n+1} \, (1 - K \beta) 
 \boxed{\,\aleph^{n+1} = \frac{\aleph^n + K \alpha}{1 - K \beta}\,}.
 ```
 
+With `OpenWaterProportionalEvolution` the freeze branch is not linear in ``\aleph^{n+1}``, so it uses the explicit update
+``\aleph^f = \aleph^n + \Delta t \, \min(\alpha + \beta \aleph^n, \mathcal{G}^{ow}) / h^c``, where ``\mathcal{G}^{ow}`` is the per-cell open-water growth rate.
+
 ## Branch selection
 
 The correct branch (melt vs. freeze) depends on the sign of ``\partial_t V`` at the solution, which isn't known up front. The kernel computes *both*
