@@ -70,7 +70,7 @@ with
 
 ```math
 C = \begin{cases}
-\dfrac{\aleph^n}{2 \, h_i^n} & \text{if } \partial_t V < 0 \quad \text{(melt)} \\[6pt]
+\dfrac{1}{2 \, h_i^n} & \text{if } \partial_t V < 0 \quad \text{(melt)} \\[6pt]
 \dfrac{1 - \aleph^n}{h^c}    & \text{if } \partial_t V \ge 0 \quad \text{(freeze)}.
 \end{cases}
 ```
@@ -80,6 +80,9 @@ Defining ``K = \Delta t \, C``, the fixed point ``\aleph^{n+1} \, (1 - K \beta) 
 ```math
 \boxed{\,\aleph^{n+1} = \frac{\aleph^n + K \alpha}{1 - K \beta}\,}.
 ```
+
+With `OpenWaterProportionalEvolution` the freeze branch is not linear in ``\aleph^{n+1}``, so it uses the explicit update
+``\aleph^f = \aleph^n + \Delta t \, \min(\alpha + \beta \aleph^n, \mathcal{G}^{ow}) / h^c``, where ``\mathcal{G}^{ow}`` is the per-cell open-water growth rate.
 
 ## Branch selection
 

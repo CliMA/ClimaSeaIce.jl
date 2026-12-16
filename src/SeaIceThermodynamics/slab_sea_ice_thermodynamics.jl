@@ -15,6 +15,29 @@ References
 """
 struct ProportionalEvolution end
 
+"""
+    OpenWaterProportionalEvolution(grid)
+
+Like [`ProportionalEvolution`](@ref), but the concentration grows only with the ice that forms in open water,
+as in [Hibler 1979](@cite Hibler1979):
+
+```math
+∂_t ℵ = \\frac{\\min(∂_t 𝓋, 𝒢ᵒʷ)}{hᶜ}, \\qquad 𝒢ᵒʷ = \\frac{\\max(0, -𝒬ᵒʷ)}{ρᵢ ℒ},
+```
+
+where ``𝒬ᵒʷ`` is the per-cell heat flux lost by the open water to new ice (negative when ice forms),
+written into the `open_water_heat_flux` field by a coupled ocean. Growth under existing ice
+thickens it without increasing the concentration. A cell without ice grows as with `ProportionalEvolution`.
+"""
+struct OpenWaterProportionalEvolution{Q}
+    open_water_heat_flux :: Q
+end
+
+OpenWaterProportionalEvolution(grid::AbstractGrid) = OpenWaterProportionalEvolution(Field{Center, Center, Nothing}(grid))
+
+Adapt.adapt_structure(to, e::OpenWaterProportionalEvolution) =
+    OpenWaterProportionalEvolution(Adapt.adapt(to, e.open_water_heat_flux))
+
 struct SlabThermodynamics{ST, HBC, CF, CE}
     top_surface_temperature   :: ST
     heat_boundary_conditions  :: HBC

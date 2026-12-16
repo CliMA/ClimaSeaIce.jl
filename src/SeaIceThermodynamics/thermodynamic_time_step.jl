@@ -110,7 +110,8 @@ end
     @inbounds Jᵛ = sublimation[i, j, 1] # per-ice
     ∂t_𝓋 -= ℵⁿ * Jᵛ / ρi
 
-    hⁿ⁺¹, ℵⁿ⁺¹ = ice_volume_update(ice_thermodynamics, ∂t_𝓋, hⁿ, ℵⁿ, hᶜ, Δt)
+    ρiℒ = ρi * phase_transitions.reference_latent_heat
+    hⁿ⁺¹, ℵⁿ⁺¹ = ice_volume_update(ice_thermodynamics, i, j, ∂t_𝓋, hⁿ, ℵⁿ, hᶜ, ρiℒ, Δt)
 
     @inbounds begin
         ice_concentration[i, j, 1] = ℵⁿ⁺¹
@@ -234,7 +235,7 @@ end
     # concentration rule is also linear in ∂t_V, so the fixed point
     #   ∂t_V = α + β·ℵⁿ⁺¹,    α = (Qui − Qbi) / (ρᵢℒ),  β = Qs/(ρᵢℒ)
     #   ℵⁿ⁺¹ = ℵⁿ + K·∂t_V,   K = Δt · C,
-    #   C = ℵⁿ/(2hⁿ) (melt)  or  (1−ℵⁿ)/hᶜ (freeze)
+    #   C = 1/(2hⁿ) (melt)  or  (1−ℵⁿ)/hᶜ (freeze)
     # has the explicit solution  ℵⁿ⁺¹ = (ℵⁿ + K·α) / (1 − K·β).
     # Solve both branches and pick the one with sign(∂t_𝓋(ℵⁿ⁺¹)) consistent
     # with its branch assumption.
@@ -247,7 +248,7 @@ end
     α = (Qui - Qbi) / ρiℒ - ice_sublimation # ice-content-per-area rate (∂t_𝓋, m/s)
     β = Qs / ρiℒ           # coefficient on ℵⁿ⁺¹
 
-    Cᵐ = ifelse(hiⁿ > zero(hiⁿ), ℵⁿ / (2 * hiⁿ), zero(hiⁿ))
+    Cᵐ = ifelse(hiⁿ > zero(hiⁿ), 1 / (2 * hiⁿ), zero(hiⁿ))
     Cᶠ = ifelse(hᶜ  > zero(hᶜ),  (1 - ℵⁿ) / hᶜ,  zero(hᶜ))
     Kᵐ = Δt * Cᵐ
     Kᶠ = Δt * Cᶠ
@@ -256,7 +257,7 @@ end
     Dᵐ = 1 - Kᵐ * β
     Dᶠ = 1 - Kᶠ * β
     ℵᵐ = ifelse(abs(Dᵐ) > ε, (ℵⁿ + Kᵐ * α) / Dᵐ, ℵⁿ + Kᵐ * α)
-    ℵᶠ = ifelse(abs(Dᶠ) > ε, (ℵⁿ + Kᶠ * α) / Dᶠ, ℵⁿ + Kᶠ * α)
+    ℵᶠ = freezing_concentration(ice_thermodynamics.concentration_evolution, i, j, ℵⁿ, hᶜ, Kᶠ, Dᶠ, α, β, ρiℒ, Δt, ε)
 
     # Branch selection: melt if melt-branch solution yields ∂t_𝓋 < 0, else freeze.
     ∂t_𝓋ᵐ   = α + β * ℵᵐ
@@ -273,7 +274,7 @@ end
                                     Quiᵉᶠᶠ, Qbi,
                                     clock, model_fields) - ice_sublimation
 
-    hiⁿ⁺¹, ℵⁿ⁺¹ = ice_volume_update(ice_thermodynamics, ∂t_𝓋, hiⁿ, ℵⁿ, hᶜ, Δt)
+    hiⁿ⁺¹, ℵⁿ⁺¹ = ice_volume_update(ice_thermodynamics, i, j, ∂t_𝓋, hiⁿ, ℵⁿ, hᶜ, ρiℒ, Δt)
 
     # Conserve snow volume when concentration changes: new ice has no snow,
     # so hs adjusts to keep hs * ℵ constant (analogous to how ice tracks hi * ℵ).
@@ -308,12 +309,12 @@ end
 ##### Shared helper functions
 #####
 
-@inline function ice_volume_update(ice_thermodynamics, ∂t_𝓋, hⁿ, ℵⁿ, hᶜ, Δt)
+@inline function ice_volume_update(ice_thermodynamics, i, j, ∂t_𝓋, hⁿ, ℵⁿ, hᶜ, ρiℒ, Δt)
     𝓋ⁿ⁺¹ = hⁿ * ℵⁿ + Δt * ∂t_𝓋
     𝓋ⁿ⁺¹ = max(zero(𝓋ⁿ⁺¹), 𝓋ⁿ⁺¹)
 
     ∂t_𝓋 = (𝓋ⁿ⁺¹ - hⁿ * ℵⁿ) / Δt
-    ℵ⁺   = concentration_thermodynamic_step(ice_thermodynamics.concentration_evolution, ∂t_𝓋, ℵⁿ, hⁿ, hᶜ, Δt)
+    ℵ⁺   = concentration_thermodynamic_step(ice_thermodynamics.concentration_evolution, i, j, ∂t_𝓋, ℵⁿ, hⁿ, hᶜ, ρiℒ, Δt)
     h⁺   = 𝓋ⁿ⁺¹ / ℵ⁺
 
     # Treat pathological cases
@@ -362,16 +363,33 @@ end
 
 # We parameterize the evolution of ice thickness and concentration
 # (i.e. lateral vs vertical growth) following Hibler (1979)
-@inline function concentration_thermodynamic_step(::ProportionalEvolution, ∂t_𝓋, ℵⁿ, hⁿ, hᶜ, Δt)
+@inline function concentration_thermodynamic_step(evolution, i, j, ∂t_𝓋, ℵⁿ, hⁿ, hᶜ, ρiℒ, Δt)
     freezing = (∂t_𝓋 ≥ 0) # Freezing
     melting  = (∂t_𝓋 < 0) # Melting
 
-    ∂t_ℵᶠ = (1 - ℵⁿ) /  hᶜ * ∂t_𝓋 * freezing
-    ∂t_ℵᵐ =      ℵⁿ  / 2hⁿ * ∂t_𝓋 * melting
+    ∂t_ℵᶠ = freezing_concentration_tendency(evolution, i, j, ∂t_𝓋, ℵⁿ, hᶜ, ρiℒ) * freezing
+    ∂t_ℵᵐ = 1 / 2hⁿ * ∂t_𝓋 * melting
 
     # Update concentration accordingly
     ℵ⁺ = ℵⁿ + Δt * (∂t_ℵᶠ + ∂t_ℵᵐ)
     ℵ⁺ = max(zero(ℵ⁺), ℵ⁺)
 
     return ℵ⁺
+end
+
+@inline freezing_concentration_tendency(::ProportionalEvolution, i, j, ∂t_𝓋, ℵⁿ, hᶜ, ρiℒ) = (1 - ℵⁿ) / hᶜ * ∂t_𝓋
+
+# Only ice formed in open water (per cell) spreads laterally; a cell with no ice is all open water
+@inline function freezing_concentration_tendency(evolution::OpenWaterProportionalEvolution, i, j, ∂t_𝓋, ℵⁿ, hᶜ, ρiℒ)
+    @inbounds 𝒬ᵒʷ = evolution.open_water_heat_flux[i, j, 1]
+    𝒢ᵒʷ = max(zero(𝒬ᵒʷ), -𝒬ᵒʷ) / ρiℒ
+    return ifelse(ℵⁿ > 0, min(∂t_𝓋, 𝒢ᵒʷ), ∂t_𝓋) / hᶜ
+end
+
+@inline freezing_concentration(::ProportionalEvolution, i, j, ℵⁿ, hᶜ, Kᶠ, Dᶠ, α, β, ρiℒ, Δt, ε) =
+    ifelse(abs(Dᶠ) > ε, (ℵⁿ + Kᶠ * α) / Dᶠ, ℵⁿ + Kᶠ * α)
+
+@inline function freezing_concentration(evolution::OpenWaterProportionalEvolution, i, j, ℵⁿ, hᶜ, Kᶠ, Dᶠ, α, β, ρiℒ, Δt, ε)
+    ∂t_ℵᶠ = freezing_concentration_tendency(evolution, i, j, α + β * ℵⁿ, ℵⁿ, hᶜ, ρiℒ)
+    return ℵⁿ + Δt * ifelse(hᶜ > zero(hᶜ), ∂t_ℵᶠ, zero(∂t_ℵᶠ))
 end

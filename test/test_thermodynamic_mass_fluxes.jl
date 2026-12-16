@@ -103,6 +103,22 @@ closure_tolerance(expected) = 1e-12 * max(1, abs(expected))
         @test column_value(fluxes.thermodynamics.ice) > 0
         @test total ≈ expected atol=closure_tolerance(expected)
     end
+
+    @testset "Partial concentration melting" begin
+        # Hibler (1979): melting ice volume 𝓋 = ℵ h reduces the concentration at the rate ∂t_𝓋 / 2h
+        grid = RectilinearGrid(size=(), topology=(Flat, Flat, Flat))
+        model = SeaIceModel(grid; top_heat_flux = -200, bottom_heat_flux = 10, timestepper)
+        hⁿ, ℵⁿ = 1, 0.5
+        set!(model, h=hⁿ, ℵ=ℵⁿ)
+
+        total, expected = mass_flux_closure(model, Δt)
+        ℵ⁺ = column_value(model.ice_concentration)
+        𝓋⁺ = ℵ⁺ * column_value(model.ice_thickness)
+
+        @test ℵ⁺ < ℵⁿ
+        @test ℵ⁺ - ℵⁿ ≈ (𝓋⁺ - ℵⁿ * hⁿ) / 2hⁿ
+        @test total ≈ expected atol=closure_tolerance(expected)
+    end
 end
 
 @testset "Thermodynamic mass fluxes: snow + ice [$timestepper]" for timestepper in (:ForwardEuler, :SplitRungeKutta3)
@@ -253,4 +269,39 @@ end
     @test snow[1, 1, 1] == 0
     @test snowfall[1, 1, 1] == 0
     @test ice[2, 1, 1]  != 0   # ocean column freezes
+end
+
+function open_water_growth_step(timestepper, 𝒬ᵒʷ, snow; Δt = 3600)
+    grid = RectilinearGrid(size=(), topology=(Flat, Flat, Flat))
+    concentration_evolution = OpenWaterProportionalEvolution(grid)
+    set!(concentration_evolution.open_water_heat_flux, 𝒬ᵒʷ)
+    ice_thermodynamics = sea_ice_slab_thermodynamics(grid; concentration_evolution)
+    snow_thermodynamics = snow ? snow_slab_thermodynamics(grid) : nothing
+    model = SeaIceModel(grid; ice_thermodynamics, snow_thermodynamics,
+                        top_heat_flux = 300, bottom_heat_flux = 10, timestepper)
+    snow ? set!(model, h=1, ℵ=0.5, hs=0.1) : set!(model, h=1, ℵ=0.5)
+
+    total, expected = mass_flux_closure(model, Δt)
+    ρi  = column_value(model.sea_ice_density)
+    ℒ   = model.phase_transitions.reference_latent_heat
+    hᶜ  = column_value(model.ice_consolidation_thickness)
+    𝒢ᵒʷ = max(0, -𝒬ᵒʷ) / (ρi * ℒ)
+    ∂t_𝓋 = column_value(model.mass_fluxes.thermodynamics.ice) / ρi
+
+    return column_value(model.ice_concentration), Δt * 𝒢ᵒʷ / hᶜ, ∂t_𝓋, 𝒢ᵒʷ, total, expected
+end
+
+@testset "Open-water lateral growth [$timestepper, snow = $snow]" for timestepper in (:ForwardEuler, :SplitRungeKutta3),
+                                                                     snow in (false, true)
+    # Growth under existing ice only thickens it
+    ℵ⁺, δℵ, ∂t_𝓋, 𝒢ᵒʷ, total, expected = open_water_growth_step(timestepper, 0, snow)
+    @test ∂t_𝓋 > 0
+    @test ℵ⁺ == 0.5
+    @test total ≈ expected atol=closure_tolerance(expected)
+
+    # Hibler (1979): the open-water growth 𝒢ᵒʷ (per cell) spreads at the consolidation thickness
+    ℵ⁺, δℵ, ∂t_𝓋, 𝒢ᵒʷ, total, expected = open_water_growth_step(timestepper, -10, snow)
+    @test ∂t_𝓋 > 𝒢ᵒʷ
+    @test ℵ⁺ - 0.5 ≈ δℵ
+    @test total ≈ expected atol=closure_tolerance(expected)
 end
