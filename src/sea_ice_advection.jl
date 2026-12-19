@@ -6,10 +6,10 @@ using Oceananigans.Advection: FluxFormAdvection,
                               bias,
                               _advective_tracer_flux_x,
                               _advective_tracer_flux_y,
-                              _biased_interpolate_xᶠᵃᵃ,
-                              _biased_interpolate_yᵃᶠᵃ,
-                              _symmetric_interpolate_xᶠᵃᵃ,
-                              _symmetric_interpolate_yᵃᶠᵃ,
+                              biased_interpolate_xᶠᶜᶜ,
+                              biased_interpolate_yᶜᶠᶜ,
+                              symmetric_interpolate_xᶠᶜᶜ,
+                              symmetric_interpolate_yᶜᶠᶜ,
                               conditional_flux_fcc,
                               conditional_flux_cfc
 
@@ -18,39 +18,39 @@ using Oceananigans.Advection: FluxFormAdvection,
 
 @inline function content_and_area_x(i, j, k, grid, scheme::WENO, b, ℵ, h)
     stencil = FunctionStencil(ice_content)
-    𝓋ᶠ = _biased_interpolate_xᶠᵃᵃ(i, j, k, grid, scheme, b, ice_content, stencil, ℵ, h)
-    ℵᶠ = _biased_interpolate_xᶠᵃᵃ(i, j, k, grid, scheme, b, ℵ, stencil, ℵ, h)
+    𝓋ᶠ = biased_interpolate_xᶠᶜᶜ(i, j, k, grid, scheme, b, ice_content, stencil, ℵ, h)
+    ℵᶠ = biased_interpolate_xᶠᶜᶜ(i, j, k, grid, scheme, b, ℵ, stencil, ℵ, h)
     return 𝓋ᶠ, ℵᶠ
 end
 
 @inline function content_and_area_y(i, j, k, grid, scheme::WENO, b, ℵ, h)
     stencil = FunctionStencil(ice_content)
-    𝓋ᶠ = _biased_interpolate_yᵃᶠᵃ(i, j, k, grid, scheme, b, ice_content, stencil, ℵ, h)
-    ℵᶠ = _biased_interpolate_yᵃᶠᵃ(i, j, k, grid, scheme, b, ℵ, stencil, ℵ, h)
+    𝓋ᶠ = biased_interpolate_yᶜᶠᶜ(i, j, k, grid, scheme, b, ice_content, stencil, ℵ, h)
+    ℵᶠ = biased_interpolate_yᶜᶠᶜ(i, j, k, grid, scheme, b, ℵ, stencil, ℵ, h)
     return 𝓋ᶠ, ℵᶠ
 end
 
 @inline function content_and_area_x(i, j, k, grid, scheme::AbstractCenteredAdvectionScheme, b, ℵ, h)
-    𝓋ᶠ = _symmetric_interpolate_xᶠᵃᵃ(i, j, k, grid, scheme, b, ice_content, ℵ, h)
-    ℵᶠ = _symmetric_interpolate_xᶠᵃᵃ(i, j, k, grid, scheme, b, ℵ)
+    𝓋ᶠ = symmetric_interpolate_xᶠᶜᶜ(i, j, k, grid, scheme, b, ice_content, ℵ, h)
+    ℵᶠ = symmetric_interpolate_xᶠᶜᶜ(i, j, k, grid, scheme, b, ℵ)
     return 𝓋ᶠ, ℵᶠ
 end
 
 @inline function content_and_area_y(i, j, k, grid, scheme::AbstractCenteredAdvectionScheme, b, ℵ, h)
-    𝓋ᶠ = _symmetric_interpolate_yᵃᶠᵃ(i, j, k, grid, scheme, b, ice_content, ℵ, h)
-    ℵᶠ = _symmetric_interpolate_yᵃᶠᵃ(i, j, k, grid, scheme, b, ℵ)
+    𝓋ᶠ = symmetric_interpolate_yᶜᶠᶜ(i, j, k, grid, scheme, b, ice_content, ℵ, h)
+    ℵᶠ = symmetric_interpolate_yᶜᶠᶜ(i, j, k, grid, scheme, b, ℵ)
     return 𝓋ᶠ, ℵᶠ
 end
 
 @inline function content_and_area_x(i, j, k, grid, scheme::AbstractUpwindBiasedAdvectionScheme, b, ℵ, h)
-    𝓋ᶠ = _biased_interpolate_xᶠᵃᵃ(i, j, k, grid, scheme, b, ice_content, ℵ, h)
-    ℵᶠ = _biased_interpolate_xᶠᵃᵃ(i, j, k, grid, scheme, b, ℵ)
+    𝓋ᶠ = biased_interpolate_xᶠᶜᶜ(i, j, k, grid, scheme, b, ice_content, ℵ, h)
+    ℵᶠ = biased_interpolate_xᶠᶜᶜ(i, j, k, grid, scheme, b, ℵ)
     return 𝓋ᶠ, ℵᶠ
 end
 
 @inline function content_and_area_y(i, j, k, grid, scheme::AbstractUpwindBiasedAdvectionScheme, b, ℵ, h)
-    𝓋ᶠ = _biased_interpolate_yᵃᶠᵃ(i, j, k, grid, scheme, b, ice_content, ℵ, h)
-    ℵᶠ = _biased_interpolate_yᵃᶠᵃ(i, j, k, grid, scheme, b, ℵ)
+    𝓋ᶠ = biased_interpolate_yᶜᶠᶜ(i, j, k, grid, scheme, b, ice_content, ℵ, h)
+    ℵᶠ = biased_interpolate_yᶜᶠᶜ(i, j, k, grid, scheme, b, ℵ)
     return 𝓋ᶠ, ℵᶠ
 end
 
@@ -83,10 +83,10 @@ end
 @inline _advective_thickness_flux_y(i, j, k, ibg::ImmersedBoundaryGrid, scheme, U, ℵ, h) =
     conditional_flux_cfc(i, j, k, ibg, zero(ibg), advective_thickness_flux_y(i, j, k, ibg, scheme, U, ℵ, h))
 
-@inline reconstruct_area_x(i, j, k, grid, scheme::AbstractUpwindBiasedAdvectionScheme, U, ℵ) = _biased_interpolate_xᶠᵃᵃ(i, j, k, grid, scheme, bias(@inbounds U[i, j, k]), ℵ)
-@inline reconstruct_area_y(i, j, k, grid, scheme::AbstractUpwindBiasedAdvectionScheme, V, ℵ) = _biased_interpolate_yᵃᶠᵃ(i, j, k, grid, scheme, bias(@inbounds V[i, j, k]), ℵ)
-@inline reconstruct_area_x(i, j, k, grid, scheme::AbstractCenteredAdvectionScheme, U, ℵ) = _symmetric_interpolate_xᶠᵃᵃ(i, j, k, grid, scheme, ℵ)
-@inline reconstruct_area_y(i, j, k, grid, scheme::AbstractCenteredAdvectionScheme, V, ℵ) = _symmetric_interpolate_yᵃᶠᵃ(i, j, k, grid, scheme, ℵ)
+@inline reconstruct_area_x(i, j, k, grid, scheme::AbstractUpwindBiasedAdvectionScheme, U, ℵ) = biased_interpolate_xᶠᶜᶜ(i, j, k, grid, scheme, bias(@inbounds U[i, j, k]), ℵ)
+@inline reconstruct_area_y(i, j, k, grid, scheme::AbstractUpwindBiasedAdvectionScheme, V, ℵ) = biased_interpolate_yᶜᶠᶜ(i, j, k, grid, scheme, bias(@inbounds V[i, j, k]), ℵ)
+@inline reconstruct_area_x(i, j, k, grid, scheme::AbstractCenteredAdvectionScheme, U, ℵ) = symmetric_interpolate_xᶠᶜᶜ(i, j, k, grid, scheme, ℵ)
+@inline reconstruct_area_y(i, j, k, grid, scheme::AbstractCenteredAdvectionScheme, V, ℵ) = symmetric_interpolate_yᶜᶠᶜ(i, j, k, grid, scheme, ℵ)
 
 @inline function area_flux_x(i, j, k, grid, scheme, U, ℵ)
     ℵᴿ = reconstruct_area_x(i, j, k, grid, scheme, U, ℵ)
