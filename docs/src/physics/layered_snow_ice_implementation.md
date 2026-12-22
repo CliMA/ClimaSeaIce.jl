@@ -70,7 +70,7 @@ with
 
 ```math
 C = \begin{cases}
-\dfrac{\aleph^n}{2 \, h_i^n} & \text{if } \partial_t V < 0 \quad \text{(melt)} \\[6pt]
+\dfrac{1}{2 \, h_i^n} & \text{if } \partial_t V < 0 \quad \text{(melt)} \\[6pt]
 \dfrac{1 - \aleph^n}{h^c}    & \text{if } \partial_t V \ge 0 \quad \text{(freeze)}.
 \end{cases}
 ```
