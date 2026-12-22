@@ -80,6 +80,7 @@ struct PhaseTransitions{FT, L}
     heat_capacity :: FT
     liquid_density :: FT
     liquid_heat_capacity :: FT
+    ocean_density :: FT
     reference_latent_heat :: FT
     reference_temperature :: FT
     liquidus :: L
@@ -91,6 +92,7 @@ end
                      heat_capacity         = 2000,   # J / (kg ᵒC)
                      liquid_density        = 999.8,  # kg m⁻³
                      liquid_heat_capacity  = 4186,   # J / (kg ᵒC)
+                     ocean_density         = 1026,   # kg m⁻³
                      reference_latent_heat = 334e3,  # J kg⁻³
                      reference_temperature = 0,      # ᵒC
                      liquidus = LinearLiquidus(FT))  # default assumes psu, ᵒC
@@ -113,6 +115,9 @@ where ``ρ`` is the solid `density`, ``ρ_ℓ`` is the liquid density,
 ``c`` is the solid `heat_capacity`, ``c_ℓ`` is the liquid heat capacity,
 and ``T₀`` is a reference temperature, all of which are assumed constant.
 
+The `ocean_density` is the density of the seawater the ice floats in, which sets the
+draft of the ice and the snow load at which the ice floods (snow-ice formation).
+
 The default `liquidus` assumes that salinity has practical salinity units (psu)
 and that temperature is degrees Celsius.
 """
@@ -121,6 +126,7 @@ and that temperature is degrees Celsius.
                                   heat_capacity         = 2000,   # J / (kg ᵒC)
                                   liquid_density        = 999.8,  # kg m⁻³
                                   liquid_heat_capacity  = 4186,   # J / (kg ᵒC)
+                                  ocean_density         = 1026,   # kg m⁻³
                                   reference_latent_heat = 334e3,  # J kg⁻³
                                   reference_temperature = 0,      # ᵒC
                                   liquidus = LinearLiquidus(FT))
@@ -129,6 +135,7 @@ and that temperature is degrees Celsius.
                             convert(FT, heat_capacity),
                             convert(FT, liquid_density),
                             convert(FT, liquid_heat_capacity),
+                            convert(FT, ocean_density),
                             convert(FT, reference_latent_heat),
                             convert(FT, reference_temperature),
                             liquidus)
@@ -140,6 +147,7 @@ function Base.show(io::IO, pt::PhaseTransitions{FT}) where FT
     print(io, "├── heat_capacity: ", pt.heat_capacity, '\n')
     print(io, "├── liquid_density: ", pt.liquid_density, '\n')
     print(io, "├── liquid_heat_capacity: ", pt.liquid_heat_capacity, '\n')
+    print(io, "├── ocean_density: ", pt.ocean_density, '\n')
     print(io, "├── reference_latent_heat: ", pt.reference_latent_heat, '\n')
     print(io, "├── reference_temperature: ", pt.reference_temperature, '\n')
     print(io, "└── liquidus: ", summary(pt.liquidus))
