@@ -19,36 +19,36 @@ using .SeaIceThermodynamics.HeatBoundaryConditions: flux_summary
 @inline instantiate(T::DataType) = T()
 @inline instantiate(T) = T
 
-struct SeaIceModel{GR, TD, SNT, D, TS, CL, U, T, IT, IC, SNH, ID, SND, PT, CT, SP, SB, MFX, STF, A, F, Arch} <: AbstractModel{TS, Arch}
-    architecture :: Arch
-    grid :: GR
-    clock :: CL
-    forcing :: F
+mutable struct SeaIceModel{GR, TD, SNT, D, TS, CL, U, T, IT, IC, SNH, ID, SND, PT, CT, SP, SB, MFX, STF, A, F, Arch} <: AbstractModel{TS, Arch}
+    const architecture :: Arch
+    const grid :: GR
+    const clock :: CL
+    const forcing :: F
     # Prognostic State
-    velocities :: U
-    tracers :: T
-    ice_thickness :: IT
-    ice_concentration :: IC
-    snow_thickness :: SNH
-    sea_ice_density :: ID
-    snow_density :: SND
-    ice_consolidation_thickness :: CT
+    const velocities :: U
+    const tracers :: T
+    const ice_thickness :: IT
+    const ice_concentration :: IC
+    const snow_thickness :: SNH
+    const sea_ice_density :: ID
+    const snow_density :: SND
+    const ice_consolidation_thickness :: CT
     # Shared thermodynamic parameters
-    phase_transitions :: PT
+    const phase_transitions :: PT
     # Thermodynamics
-    ice_thermodynamics :: TD
-    snow_thermodynamics :: SNT
+    const ice_thermodynamics :: TD
+    const snow_thermodynamics :: SNT
     # Dynamics
-    dynamics :: D
+    const dynamics :: D
     # External boundary conditions
-    external_heat_fluxes :: STF
-    snowfall :: SP
-    sublimation :: SB
+    const external_heat_fluxes :: STF
+    const snowfall :: SP
+    const sublimation :: SB
     # Diagnostics (kg m⁻² s⁻¹)
-    mass_fluxes :: MFX
+    const mass_fluxes :: MFX
     # Numerics
-    timestepper :: TS
-    advection :: A
+    const timestepper :: TS
+    const advection :: A
 end
 
 """

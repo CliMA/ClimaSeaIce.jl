@@ -1,16 +1,16 @@
 using ..Rheologies
 
-struct SeaIceMomentumEquation{S, C, R, F, A, ES, B, H, FT}
-    coriolis :: C
-    rheology :: R
-    auxiliaries :: A
-    solver :: S
-    free_drift :: F
-    external_momentum_stresses :: ES
-    basal_stress :: B
-    free_surface :: H
-    minimum_concentration :: FT
-    minimum_mass :: FT
+mutable struct SeaIceMomentumEquation{S, C, R, F, A, ES, B, H, FT}
+    const coriolis :: C
+    const rheology :: R
+    const auxiliaries :: A
+    const solver :: S
+    const free_drift :: F
+    const external_momentum_stresses :: ES
+    const basal_stress :: B
+    const free_surface :: H
+    const minimum_concentration :: FT
+    const minimum_mass :: FT
 end
 
 """ a simple explicit solver """
