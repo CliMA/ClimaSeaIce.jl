@@ -103,6 +103,22 @@ closure_tolerance(expected) = 1e-12 * max(1, abs(expected))
         @test column_value(fluxes.thermodynamics.ice) > 0
         @test total ≈ expected atol=closure_tolerance(expected)
     end
+
+    @testset "Partial concentration melting" begin
+        # Hibler (1979): melting ice volume 𝓋 = ℵ h reduces the concentration at the rate ∂t_𝓋 / 2h
+        grid = RectilinearGrid(size=(), topology=(Flat, Flat, Flat))
+        model = SeaIceModel(grid; top_heat_flux = -200, bottom_heat_flux = 10, timestepper)
+        hⁿ, ℵⁿ = 1, 0.5
+        set!(model, h=hⁿ, ℵ=ℵⁿ)
+
+        total, expected = mass_flux_closure(model, Δt)
+        ℵ⁺ = column_value(model.ice_concentration)
+        𝓋⁺ = ℵ⁺ * column_value(model.ice_thickness)
+
+        @test ℵ⁺ < ℵⁿ
+        @test ℵ⁺ - ℵⁿ ≈ (𝓋⁺ - ℵⁿ * hⁿ) / 2hⁿ
+        @test total ≈ expected atol=closure_tolerance(expected)
+    end
 end
 
 @testset "Thermodynamic mass fluxes: snow + ice [$timestepper]" for timestepper in (:ForwardEuler, :SplitRungeKutta3)
