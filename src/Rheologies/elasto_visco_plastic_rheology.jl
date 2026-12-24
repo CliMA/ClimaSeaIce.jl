@@ -6,7 +6,8 @@ using Oceananigans.DistributedComputations: synchronize_communication!
 using Oceananigans.Grids: AbstractGrid, Flat, topology, halo_size
 using Oceananigans.Utils: worksize
 
-using ClimaSeaIce: default_sea_ice_boundary_conditions
+using ClimaSeaIce: default_sea_ice_boundary_conditions, fill_symmetric_tensor_halo_regions!
+using Oceananigans.Utils: @apply_regionally
 
 ## The equations are solved in an iterative form following the EVP rheology of
 ## Kimmritz et al. (2017); doi: 10.1016/j.ocemod.2017.05.006
@@ -159,9 +160,6 @@ end
 # Extend Auxiliaries to hold auxiliaries for the ElastoViscoPlasticRheology
 function Auxiliaries(r::ElastoViscoPlasticRheology, grid::AbstractGrid)
 
-    arch       = architecture(grid)
-    parameters = evp_kernel_parameters(grid)
-
     σ₁₁ = Field{Center, Center, Nothing}(grid)
     σ₂₂ = Field{Center, Center, Nothing}(grid)
     σ₁₂ = Field{Face,   Face,   Nothing}(grid)
@@ -178,16 +176,25 @@ function Auxiliaries(r::ElastoViscoPlasticRheology, grid::AbstractGrid)
     # An initial (safe) educated guess
     fill!(α, r.max_relaxation_parameter)
 
+    fields = (; σ₁₁, σ₂₂, σ₁₂, ζᶠᶠᶜ, ζᶜᶜᶜ, Δ, α, uⁿ, vⁿ, P)
+
+    # One set of kernels per region of a multi-region grid
+    @apply_regionally kernels = evp_kernels(grid, P)
+
+    return Auxiliaries(fields, kernels)
+end
+
+function evp_kernels(grid, P)
+    arch       = architecture(grid)
+    parameters = evp_kernel_parameters(grid)
+
     _viscosity_kernel! = configure_kernel(arch, grid, parameters, _compute_evp_viscosities!)[1]
     _stresses_kernel!  = configure_kernel(arch, grid, parameters, _compute_evp_stresses!)[1]
 
     parameters = KernelParameters(axes(P.data, 1), axes(P.data, 2))
     _initialize_rhology! = configure_kernel(arch, grid, parameters, _initialize_evp_rhology!)[1]
 
-    fields  = (; σ₁₁, σ₂₂, σ₁₂, ζᶠᶠᶜ, ζᶜᶜᶜ, Δ, α, uⁿ, vⁿ, P)
-    kernels = (; _viscosity_kernel!, _stresses_kernel!, _initialize_rhology!)
-
-    return Auxiliaries(fields, kernels)
+    return (; _viscosity_kernel!, _stresses_kernel!, _initialize_rhology!)
 end
 
 # Extend the `adapt_structure` function for the ElastoViscoPlasticRheology
@@ -216,8 +223,7 @@ function initialize_rheology!(model, rheology::ElastoViscoPlasticRheology)
 
     u, v    = model.velocities
     fields  = model.dynamics.auxiliaries.fields
-    kernels = model.dynamics.auxiliaries.kernels
-    kernels._initialize_rhology!(fields, model.grid, P★, C, h, ℵ, u, v)
+    @apply_regionally initialize_evp_fields!(model.dynamics.auxiliaries, model.grid, P★, C, h, ℵ, u, v)
 
     synchronize_communication!(fields.σ₁₁)
     synchronize_communication!(fields.σ₁₂)
@@ -225,6 +231,9 @@ function initialize_rheology!(model, rheology::ElastoViscoPlasticRheology)
 
     return nothing
 end
+
+initialize_evp_fields!(auxiliaries, grid, P★, C, h, ℵ, u, v) =
+    auxiliaries.kernels._initialize_rhology!(auxiliaries.fields, grid, P★, C, h, ℵ, u, v)
 
 @kernel function _initialize_evp_rhology!(fields, grid, P★, C, h, ℵ, u, v)
     i, j = @index(Global, NTuple)
@@ -292,9 +301,7 @@ end
 end
 
 function finalize_rheology!(fields, ::ElastoViscoPlasticRheology)
-    fill_halo_regions!(fields.σ₁₁; async=true)
-    fill_halo_regions!(fields.σ₁₂; async=true)
-    fill_halo_regions!(fields.σ₂₂; async=true)
+    fill_symmetric_tensor_halo_regions!(fields.σ₁₁, fields.σ₂₂, fields.σ₁₂; async=true)
     return nothing
 end
 

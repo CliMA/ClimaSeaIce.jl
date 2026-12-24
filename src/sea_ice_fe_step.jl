@@ -28,11 +28,11 @@ function Oceananigans.TimeSteppers.time_step!(model::FESeaIceModel, Δt; kwargs.
     time_step_momentum!(model, model.dynamics, Δt)
 
     # Dynamic step for tracers
-    dynamic_time_step!(model, Δt)
-    step_boundary_conditions!(prognostic_fields(model), model.clock, fields(model), Δt)
+    @apply_regionally dynamic_time_step!(model, Δt)
+    @apply_regionally step_boundary_conditions!(prognostic_fields(model), model.clock, fields(model), Δt)
 
     # Perform the thermodynamic step
-    thermodynamic_time_step!(model, model.ice_thermodynamics, model.snow_thermodynamics, Δt)
+    @apply_regionally thermodynamic_time_step!(model, model.ice_thermodynamics, model.snow_thermodynamics, Δt)
 
     tick!(model.clock, Δt)
     update_state!(model)

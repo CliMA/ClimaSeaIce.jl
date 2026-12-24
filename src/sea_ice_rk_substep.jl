@@ -27,7 +27,9 @@ References
     low-storage Runge-Kutta framework for nonlinear free-surface ocean models. J. Adv. Model. Earth Sy. Submitted
     in April 2026. doi:10.22541/essoar.15002225/v1.
 """
-function Oceananigans.TimeSteppers.cache_current_fields!(model::RKSeaIceModel)
+Oceananigans.TimeSteppers.cache_current_fields!(model::RKSeaIceModel) = @apply_regionally cache_sea_ice_fields!(model)
+
+function cache_sea_ice_fields!(model)
     previous_fields = model.timestepper.Ψ⁻
     model_fields = prognostic_fields(model)
     grid = model.grid
@@ -87,10 +89,10 @@ function Oceananigans.TimeSteppers.rk_substep!(model::RKSeaIceModel, Δτ, callb
     # This is an implicit (or split-explicit) step to advance momentum.
     time_step_momentum!(model, model.dynamics, Δτ)
 
-    dynamic_time_step!(model, Δτ)
-    step_boundary_conditions!(prognostic_fields(model), model.clock, fields(model), Δτ)
+    @apply_regionally dynamic_time_step!(model, Δτ)
+    @apply_regionally step_boundary_conditions!(prognostic_fields(model), model.clock, fields(model), Δτ)
 
-    thermodynamic_time_step!(model, model.ice_thermodynamics, model.snow_thermodynamics, Δτ)
+    @apply_regionally thermodynamic_time_step!(model, model.ice_thermodynamics, model.snow_thermodynamics, Δτ)
 
     return nothing
 end

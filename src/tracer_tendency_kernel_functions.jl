@@ -1,7 +1,8 @@
 using .SeaIceDynamics: compute_momentum_tendencies!
 
 function compute_tendencies!(model::SIM, Δt)
-    compute_tracer_tendencies!(model, model.advection, Δt)
+    @apply_regionally compute_tracer_tendencies!(model, model.advection, Δt)
+    correct_tracer_seam_budget!(model, model.grid)
     compute_momentum_tendencies!(model, model.dynamics, Δt)
     return nothing
 end
