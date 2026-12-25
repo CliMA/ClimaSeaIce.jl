@@ -10,6 +10,7 @@ thermodynamic_time_step!(model, ::Nothing, snow_thermodynamics, Δt) = nothing
 function thermodynamic_time_step!(model, ice_thermodynamics::SlabThermodynamics, ::Nothing, Δt)
     grid = model.grid
     arch = architecture(grid)
+    Δt = kernel_time_step(arch, grid, Δt)
 
     launch!(arch, grid, :xy,
             _ice_thermodynamic_time_step!,
@@ -37,6 +38,7 @@ function thermodynamic_time_step!(model,
                                   Δt)
     grid = model.grid
     arch = architecture(grid)
+    Δt = kernel_time_step(arch, grid, Δt)
 
     launch!(arch, grid, :xy,
             _layered_thermodynamic_time_step!,

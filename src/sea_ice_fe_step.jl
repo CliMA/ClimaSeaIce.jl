@@ -1,8 +1,10 @@
 using Oceananigans.Fields: flattened_unique_values, ZeroField
-using Oceananigans.BoundaryConditions: cache_boundary_conditions!, initialize_boundary_conditions!, step_boundary_conditions!
+using Oceananigans.BoundaryConditions: cache_boundary_conditions!, step_boundary_conditions!
 using Oceananigans.ImmersedBoundaries: mask_immersed_field_xy!
 using Oceananigans.OutputReaders: extract_field_time_series, update_field_time_series!
+using Oceananigans.TimeSteppers: maybe_prepare_first_time_step!
 using Oceananigans.Units: Time
+using Oceananigans.Utils: kernel_time_step
 
 using .SeaIceDynamics: time_step_momentum!
 using .SeaIceThermodynamics: thermodynamic_time_step!
@@ -14,25 +16,24 @@ const FESeaIceModel = SeaIceModel{<:Any, <:Any, <:Any, <:Any, <:ForwardEulerTime
 function Oceananigans.TimeSteppers.time_step!(model::FESeaIceModel, Δt; kwargs...)
 
     # Be paranoid and update state at iteration 0
-    if model.clock.iteration == 0
-        initialize_boundary_conditions!(model)
-        update_state!(model)
-    end
+    maybe_prepare_first_time_step!(model, Δt, [])
 
     cache_boundary_conditions!(model)
 
+    Δt_kernel = kernel_time_step(architecture(model.grid), model.grid, Δt)
+
     # Compute advective tendencies and update advected tracers
-    compute_tendencies!(model, Δt)
+    compute_tendencies!(model, Δt_kernel)
 
     # This is an implicit (or split-explicit) step to advance momentum.
-    time_step_momentum!(model, model.dynamics, Δt)
+    time_step_momentum!(model, model.dynamics, Δt_kernel)
 
     # Dynamic step for tracers
-    dynamic_time_step!(model, Δt)
-    step_boundary_conditions!(prognostic_fields(model), model.clock, fields(model), Δt)
+    dynamic_time_step!(model, Δt_kernel)
+    step_boundary_conditions!(prognostic_fields(model), model.clock, fields(model), Δt_kernel)
 
     # Perform the thermodynamic step
-    thermodynamic_time_step!(model, model.ice_thermodynamics, model.snow_thermodynamics, Δt)
+    thermodynamic_time_step!(model, model.ice_thermodynamics, model.snow_thermodynamics, Δt_kernel)
 
     tick!(model.clock, Δt)
     update_state!(model)
