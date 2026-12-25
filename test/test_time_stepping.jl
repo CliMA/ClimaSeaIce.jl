@@ -166,6 +166,18 @@ end
     @test diagnostics.row_nm1 <= 5 * neighbor_scale
 end
 
+@testset "Float32 SeaIceModel stepped with Float64 Δt" begin
+    grid = RectilinearGrid(Float32; size=(4, 4), x=(0, 1), y=(0, 1), topology=(Periodic, Periodic, Flat))
+    for timestepper in (:ForwardEuler, :SplitRungeKutta3)
+        model = SeaIceModel(grid; timestepper)
+        set!(model, h=1, ℵ=0.5)
+        time_step!(model, 600.0)
+        @test model.clock.iteration == 1
+        @test all(isfinite, interior(model.ice_thickness))
+        @test all(isfinite, interior(model.ice_concentration))
+    end
+end
+
 @testset "ice_consolidation_thickness in the float type of the grid" begin
     for FT in (Float32, Float64)
         grid = RectilinearGrid(FT; size=(4, 4), x=(0, 1), y=(0, 1), topology=(Periodic, Periodic, Flat))
