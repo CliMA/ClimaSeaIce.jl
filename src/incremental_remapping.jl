@@ -243,48 +243,97 @@ end
 ##### Point evaluation of the reconstruction
 #####
 
-# Evaluate the reconstructions at `(x, y)`, measured from the center of cell `(i, j)`. The point may lie
-# in a neighboring cell, so the containing cell is located first and its own reconstruction is used.
-@inline function reconstruct(i, j, k, grid, x, y, ℵ, h, hs, r)
-    Δx = Δxᶜᶜᶜ(i, j, k, grid)
-    Δy = Δyᶜᶜᶜ(i, j, k, grid)
-
-    di = ifelse(x < -Δx/2, -1, ifelse(x > Δx/2, 1, 0))
-    dj = ifelse(y < -Δy/2, -1, ifelse(y > Δy/2, 1, 0))
-
-    I = i + di
-    J = j + dj
-
-    xc = ifelse(di == -1, -Δxᶠᶜᶜ(i, j, k, grid), ifelse(di == 1, Δxᶠᶜᶜ(i+1, j, k, grid), zero(grid)))
-    yc = ifelse(dj == -1, -Δyᶜᶠᶜ(i, j, k, grid), ifelse(dj == 1, Δyᶜᶠᶜ(i, j+1, k, grid), zero(grid)))
-
-    δx = x - xc
-    δy = y - yc
-
-    @inbounds begin
-        ℵ̃ = ℵ[I, J, k] + r.ℵx[I, J, 1] * δx + r.ℵy[I, J, 1] * δy
-        δxa = δx - r.xa[I, J, 1]
-        δya = δy - r.ya[I, J, 1]
-    end
-
-    h̃ = reconstruct_tracer(I, J, k, h, r.hx, r.hy, δxa, δya)
-    h̃s = reconstruct_tracer(I, J, k, hs, r.hsx, r.hsy, δxa, δya)
-
-    return max(ℵ̃, zero(ℵ̃)), h̃, h̃s
+# Evaluate the reconstructions at `(x, y)`, measured from the center of cell `(i, j)`. The point may lie in a
+# neighboring cell, whose own reconstruction is then used. The neighbors are read at constant offsets and the
+# values selected, so that the indices do not depend on the velocity: an array compiler turns an index that does
+# into a gather, and on several devices into a copy of the whole field.
+@inline function cell_reconstruction(i, j, k, ℵ, h, hs, r)
+    ice = @inbounds (ℵ[i, j, k], r.ℵx[i, j, 1], r.ℵy[i, j, 1], r.xa[i, j, 1], r.ya[i, j, 1])
+    return ice, tracer_reconstruction(i, j, k, h, r.hx, r.hy), tracer_reconstruction(i, j, k, hs, r.hsx, r.hsy)
 end
 
-@inline reconstruct_tracer(I, J, k, ::Nothing, hx, hy, δx, δy) = zero(δx)
-@inline reconstruct_tracer(I, J, k, h, hx, hy, δx, δy) = @inbounds h[I, J, k] + hx[I, J, 1] * δx + hy[I, J, 1] * δy
+@inline tracer_reconstruction(i, j, k, ::Nothing, hx, hy) = nothing
+@inline tracer_reconstruction(i, j, k, h, hx, hy) = @inbounds (h[i, j, k], hx[i, j, 1], hy[i, j, 1])
+
+@inline select_value(condition, a, b) = ifelse(condition, a, b)
+@inline select_value(condition, ::Nothing, ::Nothing) = nothing
+@inline select_value(condition, a::Tuple, b::Tuple) = map((aₙ, bₙ) -> select_value(condition, aₙ, bₙ), a, b)
+
+@inline select_neighbor(d, (a⁻, a⁰, a⁺)::NTuple{3, Any}) = select_value(d == -1, a⁻, select_value(d == 1, a⁺, a⁰))
+
+# The swept region of an x-face reaches the cells on either side of it, `i-1` and `i`, and their neighbors in y.
+@inline x_face_cells(i, j, k, ℵ, h, hs, r) =
+    (map(j′ -> cell_reconstruction(i-1, j′, k, ℵ, h, hs, r), (j-1, j, j+1)),
+     map(j′ -> cell_reconstruction(i,   j′, k, ℵ, h, hs, r), (j-1, j, j+1)))
+
+@inline y_face_cells(i, j, k, ℵ, h, hs, r) =
+    (map(i′ -> cell_reconstruction(i′, j-1, k, ℵ, h, hs, r), (i-1, i, i+1)),
+     map(i′ -> cell_reconstruction(i′, j,   k, ℵ, h, hs, r), (i-1, i, i+1)))
+
+@inline function reconstruct_at_x_face(i, j, k, grid, x, y, (west, east))
+    Δx = Δxᶜᶜᶜ(i, j, k, grid)
+    in_west = x < -Δx/2
+    dj, yc = y_neighbor(i, j, k, grid, y)
+    xc = ifelse(in_west, -Δxᶠᶜᶜ(i, j, k, grid), zero(grid))
+    cell = select_neighbor(dj, select_value(in_west, west, east))
+    return reconstruct(x - xc, y - yc, cell)
+end
+
+@inline function reconstruct_at_y_face(i, j, k, grid, x, y, (south, north))
+    Δy = Δyᶜᶜᶜ(i, j, k, grid)
+    in_south = y < -Δy/2
+    di, xc = x_neighbor(i, j, k, grid, x)
+    yc = ifelse(in_south, -Δyᶜᶠᶜ(i, j, k, grid), zero(grid))
+    cell = select_neighbor(di, select_value(in_south, south, north))
+    return reconstruct(x - xc, y - yc, cell)
+end
+
+# Offset of the cell that contains `x`, and the position of its center
+@inline function x_neighbor(i, j, k, grid, x)
+    Δx = Δxᶜᶜᶜ(i, j, k, grid)
+    di = ifelse(x < -Δx/2, -1, ifelse(x > Δx/2, 1, 0))
+    xc = ifelse(di == -1, -Δxᶠᶜᶜ(i, j, k, grid), ifelse(di == 1, Δxᶠᶜᶜ(i+1, j, k, grid), zero(grid)))
+    return di, xc
+end
+
+@inline function y_neighbor(i, j, k, grid, y)
+    Δy = Δyᶜᶜᶜ(i, j, k, grid)
+    dj = ifelse(y < -Δy/2, -1, ifelse(y > Δy/2, 1, 0))
+    yc = ifelse(dj == -1, -Δyᶜᶠᶜ(i, j, k, grid), ifelse(dj == 1, Δyᶜᶠᶜ(i, j+1, k, grid), zero(grid)))
+    return dj, yc
+end
+
+@inline function reconstruct(δx, δy, ((ℵ, ℵx, ℵy, xa, ya), h, hs))
+    ℵ̃ = ℵ + ℵx * δx + ℵy * δy
+    δxa = δx - xa
+    δya = δy - ya
+    return max(ℵ̃, zero(ℵ̃)), reconstruct_tracer(h, δxa, δya), reconstruct_tracer(hs, δxa, δya)
+end
+
+@inline reconstruct_tracer(::Nothing, δx, δy) = zero(δx)
+@inline reconstruct_tracer((h, hx, hy), δx, δy) = h + hx * δx + hy * δy
 
 #####
 ##### Transport through the swept region of a face
 #####
 
+# Sum over the nodes of the tensor quadrature of N × N points of `f(p, wp, q, wq)`, which returns a tuple of three
+@inline function quadrature_sum(f::F, FT, ::Val{N}) where {F, N}
+    rule = quadrature_rule(FT, Val(N))
+
+    @inline function node(n)
+        m, l = fldmod1(n, N)
+        @inbounds p, wp = rule[m]
+        @inbounds q, wq = rule[l]
+        return f(p, wp, q, wq)
+    end
+
+    return reduce((a, b) -> map(+, a, b), ntuple(node, Val(N^2)); init = (zero(FT), zero(FT), zero(FT)))
+end
+
 # Swept region: (x, y)(η, s) = p(η) - s Δt 𝐮(η) on [0, 1]², with `p` along the face and `𝐮` the interpolated corner
 # velocity, local to the face midpoint. The signed Jacobian subtracts the two lobes of a sign-changing face.
-@inline function x_face_transport(i, j, k, grid, ::Val{N}, Δt, u, v, ℵ, h, hs, r) where N
-    FT = eltype(grid)
-
+@inline function x_face_transport(i, j, k, grid, nodes, Δt, u, v, ℵ, h, hs, r)
     Δy = Δyᶠᶜᶜ(i, j, k, grid)
     xᶜ = Δxᶜᶜᶜ(i, j, k, grid) / 2
 
@@ -296,13 +345,9 @@ end
     δu = u₂ - u₁
     δv = v₂ - v₁
 
-    𝔉ℵ = zero(FT)
-    𝔉𝓋 = zero(FT)
-    𝔉𝓈 = zero(FT)
+    cells = x_face_cells(i, j, k, ℵ, h, hs, r)
 
-    rule = quadrature_rule(FT, Val(N))
-
-    for (η, wη) in rule, (s, ws) in rule
+    return quadrature_sum(eltype(grid), nodes) do η, wη, s, ws
         uη = u₁ + η * δu
         vη = v₁ + η * δv
 
@@ -311,20 +356,14 @@ end
 
         𝒥 = Δt * uη * Δy + s * Δt^2 * (δu * vη - uη * δv)
 
-        ℵ̃, h̃, h̃s = reconstruct(i, j, k, grid, x - xᶜ, y, ℵ, h, hs, r)
+        ℵ̃, h̃, h̃s = reconstruct_at_x_face(i, j, k, grid, x - xᶜ, y, cells)
 
         w = wη * ws * 𝒥
-        𝔉ℵ += w * ℵ̃
-        𝔉𝓋 += w * ℵ̃ * h̃
-        𝔉𝓈 += w * ℵ̃ * h̃s
+        (w * ℵ̃, w * ℵ̃ * h̃, w * ℵ̃ * h̃s)
     end
-
-    return 𝔉ℵ, 𝔉𝓋, 𝔉𝓈
 end
 
-@inline function y_face_transport(i, j, k, grid, ::Val{N}, Δt, u, v, ℵ, h, hs, r) where N
-    FT = eltype(grid)
-
+@inline function y_face_transport(i, j, k, grid, nodes, Δt, u, v, ℵ, h, hs, r)
     Δx = Δxᶜᶠᶜ(i, j, k, grid)
     yᶜ = Δyᶜᶜᶜ(i, j, k, grid) / 2
 
@@ -336,13 +375,9 @@ end
     δu = u₂ - u₁
     δv = v₂ - v₁
 
-    𝔉ℵ = zero(FT)
-    𝔉𝓋 = zero(FT)
-    𝔉𝓈 = zero(FT)
+    cells = y_face_cells(i, j, k, ℵ, h, hs, r)
 
-    rule = quadrature_rule(FT, Val(N))
-
-    for (ξ, wξ) in rule, (s, ws) in rule
+    return quadrature_sum(eltype(grid), nodes) do ξ, wξ, s, ws
         uξ = u₁ + ξ * δu
         vξ = v₁ + ξ * δv
 
@@ -351,15 +386,11 @@ end
 
         𝒥 = Δt * vξ * Δx + s * Δt^2 * (δv * uξ - vξ * δu)
 
-        ℵ̃, h̃, h̃s = reconstruct(i, j, k, grid, x, y - yᶜ, ℵ, h, hs, r)
+        ℵ̃, h̃, h̃s = reconstruct_at_y_face(i, j, k, grid, x, y - yᶜ, cells)
 
         w = wξ * ws * 𝒥
-        𝔉ℵ += w * ℵ̃
-        𝔉𝓋 += w * ℵ̃ * h̃
-        𝔉𝓈 += w * ℵ̃ * h̃s
+        (w * ℵ̃, w * ℵ̃ * h̃, w * ℵ̃ * h̃s)
     end
-
-    return 𝔉ℵ, 𝔉𝓋, 𝔉𝓈
 end
 
 # Nothing crosses an immersed face.
