@@ -152,7 +152,11 @@ function SeaIceModel(grid;
                      forcing                     = NamedTuple())
 
     # TODO: pass `clock` into `field`, so functions can be time-dependent?
-    # Wrap ice_consolidation_thickness in a field
+    # Wrap ice_consolidation_thickness in a field, a number with the float type of the grid
+    if ice_consolidation_thickness isa Number
+        ice_consolidation_thickness = convert(eltype(grid), ice_consolidation_thickness)
+    end
+
     ice_consolidation_thickness = field((Center, Center, Nothing), ice_consolidation_thickness, grid)
 
     tracers = tupleit(tracers) # supports tracers=:c keyword argument (for example)

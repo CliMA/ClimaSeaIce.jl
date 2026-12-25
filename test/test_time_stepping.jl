@@ -165,3 +165,11 @@ end
     neighbor_scale = max(diagnostics.row_nm2, diagnostics.row_n, sqrt(eps(typeof(diagnostics.row_nm1))))
     @test diagnostics.row_nm1 <= 5 * neighbor_scale
 end
+
+@testset "ice_consolidation_thickness in the float type of the grid" begin
+    for FT in (Float32, Float64)
+        grid = RectilinearGrid(FT; size=(4, 4), x=(0, 1), y=(0, 1), topology=(Periodic, Periodic, Flat))
+        model = SeaIceModel(grid)
+        @test model.ice_consolidation_thickness[1, 1, 1] isa FT
+    end
+end
