@@ -177,3 +177,11 @@ end
         @test all(isfinite, interior(model.ice_concentration))
     end
 end
+
+@testset "ice_consolidation_thickness in the float type of the grid" begin
+    for FT in (Float32, Float64)
+        grid = RectilinearGrid(FT; size=(4, 4), x=(0, 1), y=(0, 1), topology=(Periodic, Periodic, Flat))
+        model = SeaIceModel(grid)
+        @test model.ice_consolidation_thickness[1, 1, 1] isa FT
+    end
+end
