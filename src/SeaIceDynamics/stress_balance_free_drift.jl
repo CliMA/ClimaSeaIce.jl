@@ -57,7 +57,7 @@ const BISB = StressBalanceFreeDrift{<:SemiImplicitStress, <:Any}
 const TBISB = StressBalanceFreeDrift{<:SemiImplicitStress, <:SemiImplicitStress}
 
 # Stress balance when only the bottom stress is ice-velocity dependent:
-# Then: 𝒰ᵢ = 𝒰ᴮ - τᵀ / sqrt(Cᴮ * ||τᵀ||)
+# Then: 𝒰ᵢ = 𝒰ᴮ - R(-θᴮ) τᵀ / sqrt(Cᴮ * ||τᵀ||), with R the rotation by the turning angle θᴮ
 @inline function free_drift_u(i, j, k, grid, f::TISB, clock, fields)
     τxᵀ = x_momentum_stress(i, j, k, grid, f.top_momentum_stress, clock, fields)
     τyᵀ = ℑxyᶠᶜᵃ(i, j, k, grid, y_momentum_stress, f.top_momentum_stress, clock, fields)
@@ -66,8 +66,9 @@ const TBISB = StressBalanceFreeDrift{<:SemiImplicitStress, <:SemiImplicitStress}
     τᴮ = f.bottom_momentum_stress
     uᴮ = @inbounds τᴮ.uₑ[i, j, k]
     Cᴮ = τᴮ.ρₑ * τᴮ.Cᴰ
+    θᴮ = turning_angle(i, j, k, grid, τᴮ, Face(), Center())
 
-    return uᴮ - ifelse(τᵀ == 0, τᵀ, τxᵀ / sqrt(Cᴮ * τᵀ))
+    return uᴮ - ifelse(τᵀ == 0, τᵀ, (τxᵀ * cos(θᴮ) + τyᵀ * sin(θᴮ)) / sqrt(Cᴮ * τᵀ))
 end
 
 @inline function free_drift_v(i, j, k, grid, f::TISB, clock, fields)
@@ -78,12 +79,13 @@ end
     τᴮ = f.bottom_momentum_stress
     vᴮ = @inbounds τᴮ.vₑ[i, j, k]
     Cᴮ = τᴮ.ρₑ * τᴮ.Cᴰ
+    θᴮ = turning_angle(i, j, k, grid, τᴮ, Center(), Face())
 
-    return vᴮ - ifelse(τᵀ == 0, τᵀ, τyᵀ / sqrt(Cᴮ * τᵀ))
+    return vᴮ - ifelse(τᵀ == 0, τᵀ, (τyᵀ * cos(θᴮ) - τxᵀ * sin(θᴮ)) / sqrt(Cᴮ * τᵀ))
 end
 
 # Stress balance when only the top stress is ice-velocity dependent:
-# Then: 𝒰ᵢ = 𝒰ᵀ - τᴮ / sqrt(Cᵀ * ||τᴮ||)
+# Then: 𝒰ᵢ = 𝒰ᵀ - R(-θᵀ) τᴮ / sqrt(Cᵀ * ||τᴮ||)
 @inline function free_drift_u(i, j, k, grid, f::BISB, clock, fields)
     τxᴮ = x_momentum_stress(i, j, k, grid, f.bottom_momentum_stress, clock, fields)
     τyᴮ = ℑxyᶠᶜᵃ(i, j, k, grid, y_momentum_stress, f.bottom_momentum_stress, clock, fields)
@@ -92,8 +94,9 @@ end
     τᵀ = f.top_momentum_stress
     uᵀ = @inbounds τᵀ.uₑ[i, j, k]
     Cᵀ = τᵀ.ρₑ * τᵀ.Cᴰ
+    θᵀ = turning_angle(i, j, k, grid, τᵀ, Face(), Center())
 
-    return uᵀ - ifelse(τᴮ == 0, τᴮ, τxᴮ / sqrt(Cᵀ * τᴮ))
+    return uᵀ - ifelse(τᴮ == 0, τᴮ, (τxᴮ * cos(θᵀ) + τyᴮ * sin(θᵀ)) / sqrt(Cᵀ * τᴮ))
 end
 
 @inline function free_drift_v(i, j, k, grid, f::BISB, clock, fields)
@@ -104,8 +107,9 @@ end
     τᵀ = f.top_momentum_stress
     vᵀ = @inbounds τᵀ.vₑ[i, j, k]
     Cᵀ = τᵀ.ρₑ * τᵀ.Cᴰ
+    θᵀ = turning_angle(i, j, k, grid, τᵀ, Center(), Face())
 
-    return vᵀ - ifelse(τᴮ == 0, τᴮ, τyᴮ / sqrt(Cᵀ * τᴮ))
+    return vᵀ - ifelse(τᴮ == 0, τᴮ, (τyᴮ * cos(θᵀ) - τxᴮ * sin(θᵀ)) / sqrt(Cᵀ * τᴮ))
 end
 
 @noinline function unsupported_mixed_stress_balance_free_drift()
