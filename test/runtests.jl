@@ -82,3 +82,7 @@ end
 if TEST_GROUP == "all" || TEST_GROUP == "quality_assurance"
     include("test_quality_assurance.jl")
 end
+
+if TEST_GROUP == "all" || TEST_GROUP == "timestepping"
+    include("test_thermodynamic_derivatives.jl")
+end

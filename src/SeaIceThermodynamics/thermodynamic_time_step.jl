@@ -308,6 +308,23 @@ end
 ##### Shared helper functions
 #####
 
+# The thickness and concentration at zero volume tendency: `hⁿ` and `ℵⁿ`. Where there is ice (and enough of it not to
+# overflow), terms that are zero here carry the derivative with respect to the tendency, that of the freezing branch of
+# `concentration_thermodynamic_step`. The denominators are safe in the branches that are not selected.
+@inline function unchanged_ice_state(∂t_𝓋, hⁿ, ℵⁿ, hᶜ, Δt)
+    ice = (hⁿ > 0) & (ℵⁿ > eps(typeof(ℵⁿ))) & (hᶜ > 0)
+    ℵᵈ  = ifelse(ice, ℵⁿ, one(ℵⁿ))
+    hᵈ  = ifelse(ice, hᶜ, one(hᶜ))
+    ℵ̇   = Δt * (1 - ℵⁿ) / hᵈ
+    ḣ   = (Δt - hⁿ * ℵ̇) / ℵᵈ
+
+    # Without ice nothing is added, which also keeps the sign of a negative zero
+    h = ifelse(ice, hⁿ + convert(typeof(hⁿ), ∂t_𝓋 * ḣ), hⁿ)
+    ℵ = ifelse(ice, ℵⁿ + convert(typeof(ℵⁿ), ∂t_𝓋 * ℵ̇), ℵⁿ)
+
+    return h, ℵ
+end
+
 @inline function ice_volume_update(ice_thermodynamics, ∂t_𝓋, hⁿ, ℵⁿ, hᶜ, Δt)
     𝓋ⁿ⁺¹ = hⁿ * ℵⁿ + Δt * ∂t_𝓋
     𝓋ⁿ⁺¹ = max(zero(𝓋ⁿ⁺¹), 𝓋ⁿ⁺¹)
@@ -318,8 +335,10 @@ end
 
     # Treat pathological cases
     h⁺ = ifelse(ℵ⁺ ≤ 0, zero(h⁺), h⁺)
-    ℵ⁺ = ifelse(∂t_𝓋 == 0, ℵⁿ, ℵ⁺)     # No volume change
-    h⁺ = ifelse(∂t_𝓋 == 0, hⁿ, h⁺)     # No volume change
+
+    h⁼, ℵ⁼ = unchanged_ice_state(∂t_𝓋, hⁿ, ℵⁿ, hᶜ, Δt)
+    ℵ⁺ = ifelse(∂t_𝓋 == 0, ℵ⁼, ℵ⁺)     # No volume change
+    h⁺ = ifelse(∂t_𝓋 == 0, h⁼, h⁺)     # No volume change
     ℵ⁺ = ifelse(h⁺ == 0, zero(ℵ⁺), ℵ⁺) # reset the concentration if there is no sea-ice
     h⁺ = ifelse(ℵ⁺ == 0, zero(h⁺), h⁺) # reset the thickness if there is no sea-ice
 
