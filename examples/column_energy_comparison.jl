@@ -35,7 +35,7 @@ using CairoMakie
 # change, and the columns keep a height of 1 m.
 
 Nz = 32
-unit_column_grid() = RectilinearGrid(size = Nz, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+unit_column_grid() = RectilinearGrid(size = Nz, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
 
 relation = QuadraticLiquidusEnergyRelation(Float64)
 
@@ -48,10 +48,10 @@ energy_transport = ConductiveTemperatureTransport(conductivity = 2.0)
 # The initial salinity increases toward the surface. The mushy configuration
 # smooths this profile with a deliberately visible closed-boundary diffusivity.
 
-initial_temperature(z) = -4 - 10z
-initial_salinity(z) = 4 + 3z
+initial_temperature(ζ) = -4 - 10ζ
+initial_salinity(ζ) = 4 + 3ζ
 
-bl = prescribed_salinity_enthalpy_thermodynamics(unit_column_grid();
+bitz_lipscomb = prescribed_salinity_enthalpy_thermodynamics(unit_column_grid();
     relation,
     salinity_profile = initial_salinity,
     energy_transport,
@@ -70,55 +70,53 @@ function fixed_thickness_model(thermodynamics)
     return model
 end
 
-# The initial profiles are set on the reference column, where `z` is the height above the ice base, before the
-# models place the column surface at `z = 0`.
+# Functions passed to `set!` are evaluated at the normalized height above the ice base, ``ζ ∈ [0, 1]``.
 
-set!(bl; temperature = initial_temperature, bulk_salinity = initial_salinity)
-set!(mushy; temperature = initial_temperature, bulk_salinity = initial_salinity)
+set!(bitz_lipscomb; T = initial_temperature, bulk_salinity = initial_salinity)
+set!(mushy; T = initial_temperature, bulk_salinity = initial_salinity)
 
-bl_model = fixed_thickness_model(bl)
+bitz_lipscomb_model = fixed_thickness_model(bitz_lipscomb)
 mushy_model = fixed_thickness_model(mushy)
 
 # ## Running the columns
 #
-# We step both columns for twelve days and store temperature and salinity
+# We run both columns for twelve days and store temperature and salinity
 # profiles every six hours for plotting and animation.
 
 Δt = 1hour
 stop_time = 12days
 save_interval = 6hours
-Nt = round(Int, stop_time / Δt)
-save_stride = round(Int, save_interval / Δt)
 
 column_values(field) = vec(Array(interior(field, 1, 1, :)))
 column_integral(field) = sum(column_values(field)) / Nz
 
-times = Float64[]
-bl_temperatures = Vector{Vector{Float64}}()
-mushy_temperatures = Vector{Vector{Float64}}()
-bl_salinity = Vector{Vector{Float64}}()
-mushy_salinity = Vector{Vector{Float64}}()
+column_profiles() = (times = Float64[], temperature = Vector{Float64}[], salinity = Vector{Float64}[])
 
-function save_state!(time)
-    push!(times, time)
-    push!(bl_temperatures, column_values(bl.fields.temperature))
-    push!(mushy_temperatures, column_values(mushy.fields.temperature))
-    push!(bl_salinity, column_values(bl.fields.bulk_salinity))
-    push!(mushy_salinity, column_values(mushy.fields.bulk_salinity))
+function save_profiles!(simulation, profiles)
+    thermodynamics = simulation.model.ice_thermodynamics
+    push!(profiles.times, time(simulation))
+    push!(profiles.temperature, column_values(thermodynamics.fields.temperature))
+    push!(profiles.salinity, column_values(thermodynamics.fields.bulk_salinity))
     return nothing
 end
 
-initial_bl_energy = column_integral(bl.fields.internal_energy)
+bitz_lipscomb_profiles = column_profiles()
+mushy_profiles = column_profiles()
+
+initial_bitz_lipscomb_energy = column_integral(bitz_lipscomb.fields.internal_energy)
 initial_mushy_energy = column_integral(mushy.fields.internal_energy)
 initial_mushy_salt = column_integral(mushy.fields.bulk_salinity)
 
-save_state!(0)
+bitz_lipscomb_simulation = Simulation(bitz_lipscomb_model; Δt, stop_time)
+mushy_simulation = Simulation(mushy_model; Δt, stop_time)
 
-for n in 1:Nt
-    time_step!(bl_model, Δt)
-    time_step!(mushy_model, Δt)
-    n % save_stride == 0 && save_state!(n * Δt)
-end
+add_callback!(bitz_lipscomb_simulation, save_profiles!, TimeInterval(save_interval), parameters = bitz_lipscomb_profiles)
+add_callback!(mushy_simulation, save_profiles!, TimeInterval(save_interval), parameters = mushy_profiles)
+
+run!(bitz_lipscomb_simulation)
+run!(mushy_simulation)
+
+times = bitz_lipscomb_profiles.times
 
 # ## Quantitative comparison
 #
@@ -127,28 +125,28 @@ end
 
 expected_energy_change = stop_time * (bottom_ocean_flux - top_surface_flux)
 
-final_bl_temperature = last(bl_temperatures)
-final_mushy_temperature = last(mushy_temperatures)
-final_bl_salinity = last(bl_salinity)
-final_mushy_salinity = last(mushy_salinity)
+final_bitz_lipscomb_temperature = last(bitz_lipscomb_profiles.temperature)
+final_mushy_temperature = last(mushy_profiles.temperature)
+final_bitz_lipscomb_salinity = last(bitz_lipscomb_profiles.salinity)
+final_mushy_salinity = last(mushy_profiles.salinity)
 
 comparison = (
     elapsed_days = stop_time / day,
-    bl_surface_temperature = final_bl_temperature[end],
+    bitz_lipscomb_surface_temperature = final_bitz_lipscomb_temperature[end],
     mushy_surface_temperature = final_mushy_temperature[end],
-    max_temperature_difference = maximum(abs.(final_bl_temperature .- final_mushy_temperature)),
-    max_salinity_difference = maximum(abs.(final_bl_salinity .- final_mushy_salinity)),
-    bl_energy_error = column_integral(bl.fields.internal_energy) - initial_bl_energy - expected_energy_change,
+    max_temperature_difference = maximum(abs.(final_bitz_lipscomb_temperature .- final_mushy_temperature)),
+    max_salinity_difference = maximum(abs.(final_bitz_lipscomb_salinity .- final_mushy_salinity)),
+    bitz_lipscomb_energy_error = column_integral(bitz_lipscomb.fields.internal_energy) - initial_bitz_lipscomb_energy - expected_energy_change,
     mushy_energy_error = column_integral(mushy.fields.internal_energy) - initial_mushy_energy - expected_energy_change,
     mushy_salt_error = column_integral(mushy.fields.bulk_salinity) - initial_mushy_salt,
 )
 
 println("Column comparison after ", comparison.elapsed_days, " days")
-@printf("  BL surface temperature:    %.3f °C\n", comparison.bl_surface_temperature)
+@printf("  BL surface temperature:    %.3f °C\n", comparison.bitz_lipscomb_surface_temperature)
 @printf("  Mushy surface temperature: %.3f °C\n", comparison.mushy_surface_temperature)
 @printf("  Max |T_BL - T_mushy|:      %.3e K\n", comparison.max_temperature_difference)
 @printf("  Max |S_BL - S_mushy|:      %.3e psu\n", comparison.max_salinity_difference)
-@printf("  BL energy error:           %.3e J m^-2\n", comparison.bl_energy_error)
+@printf("  BL energy error:           %.3e J m^-2\n", comparison.bitz_lipscomb_energy_error)
 @printf("  Mushy energy error:        %.3e J m^-2\n", comparison.mushy_energy_error)
 @printf("  Mushy salt error:          %.3e psu m\n", comparison.mushy_salt_error)
 
@@ -171,12 +169,12 @@ axS = Axis(fig[1, 2],
            ylabel = "Height above ice base (m)",
            title = "Bulk salinity after 12 days")
 
-lines!(axT, first(bl_temperatures), z, color = (:gray30, 0.5), label = "initial")
-lines!(axT, final_bl_temperature, z, color = colors[1], label = "BL fixed salinity")
+lines!(axT, first(bitz_lipscomb_profiles.temperature), z, color = (:gray30, 0.5), label = "initial")
+lines!(axT, final_bitz_lipscomb_temperature, z, color = colors[1], label = "BL fixed salinity")
 lines!(axT, final_mushy_temperature, z, color = colors[2], linestyle = :dash, label = "mushy evolving salinity")
 
-lines!(axS, first(bl_salinity), z, color = (:gray30, 0.5), label = "initial")
-lines!(axS, final_bl_salinity, z, color = colors[1], label = "BL fixed salinity")
+lines!(axS, first(bitz_lipscomb_profiles.salinity), z, color = (:gray30, 0.5), label = "initial")
+lines!(axS, final_bitz_lipscomb_salinity, z, color = colors[1], label = "BL fixed salinity")
 lines!(axS, final_mushy_salinity, z, color = colors[2], linestyle = :dash, label = "mushy evolving salinity")
 
 axislegend(axT, position = :lb)
@@ -203,13 +201,13 @@ xlims!(ax, -19, -3)
 ylims!(ax, 0, 1)
 
 frame = Observable(1)
-bl_frame = @lift bl_temperatures[$frame]
-mushy_frame = @lift mushy_temperatures[$frame]
+bitz_lipscomb_frame = @lift bitz_lipscomb_profiles.temperature[$frame]
+mushy_frame = @lift mushy_profiles.temperature[$frame]
 time_label = lift(frame) do n
     @sprintf("t = %.1f days", times[n] / day)
 end
 
-lines!(ax, bl_frame, z, color = colors[1], label = "BL fixed salinity")
+lines!(ax, bitz_lipscomb_frame, z, color = colors[1], label = "BL fixed salinity")
 lines!(ax, mushy_frame, z, color = colors[2], linestyle = :dash, label = "mushy evolving salinity")
 text!(ax, -18.5, 0.08, text = time_label, align = (:left, :bottom))
 axislegend(ax, position = :lb)
@@ -224,10 +222,12 @@ nothing # hide
 
 # ## Surface melting
 #
-# A `MeltingConstrainedFluxBalance` top warms the top cell until it reaches complete melt; the remaining requested
-# flux is a Stefan residual that moves the column surface down and thins the ice.
+# A `MeltingConstrainedFluxBalance` top holds the surface at the melting point of the top cell, and the heat that
+# conduction does not carry into the column melts the ice. This column does not conduct, so all of the surface heat
+# melts ice, and each layer is removed at the energy that melts it. Near its melting point this saline ice is mostly
+# brine, so it melts much faster than fresh ice would.
 
-melt_grid = RectilinearGrid(size = 4, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+melt_grid = RectilinearGrid(size = 4, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
 
 melt_salinity = 3.0
 melt_initial_temperature = -0.2
@@ -246,25 +246,22 @@ melt_model = SeaIceModel(melt_grid; ice_thermodynamics = melt_column, sea_ice_de
                          top_heat_flux = -requested_melt_flux, bottom_heat_flux = 0)
 
 set!(melt_model, h = 1, ℵ = 1)
-set!(melt_column; bulk_salinity = melt_salinity, temperature = melt_initial_temperature)
+set!(melt_column; bulk_salinity = melt_salinity, T = melt_initial_temperature)
 
 melt_times = Float64[]
 melt_thicknesses = Float64[]
 melt_temperatures = Float64[]
 
-function save_melt_state!(time)
-    push!(melt_times, time)
+function save_melt_state!(simulation)
+    push!(melt_times, time(simulation))
     push!(melt_thicknesses, first(interior(melt_model.ice_thickness)))
     push!(melt_temperatures, last(column_values(melt_column.fields.temperature)))
     return nothing
 end
 
-save_melt_state!(0)
-
-for n in 1:round(Int, melt_stop_time / melt_time_step)
-    time_step!(melt_model, melt_time_step)
-    save_melt_state!(n * melt_time_step)
-end
+melt_simulation = Simulation(melt_model; Δt = melt_time_step, stop_time = melt_stop_time)
+add_callback!(melt_simulation, save_melt_state!, IterationInterval(1))
+run!(melt_simulation)
 
 println("Surface melting case after ", melt_stop_time / day, " days")
 @printf("  Final thickness:            %.3f m\n", last(melt_thicknesses))
@@ -276,12 +273,12 @@ melt_fig = Figure(size = (980, 520))
 axh = Axis(melt_fig[1, 1],
            xlabel = "Time (days)",
            ylabel = "Ice thickness (m)",
-           title = "Surface melt from the Stefan residual")
+           title = "Surface melt from the surface balance")
 
 axmT = Axis(melt_fig[2, 1],
             xlabel = "Time (days)",
             ylabel = "Top-cell temperature (°C)",
-            title = "The top cell warms to complete melt")
+            title = "Without conduction the top cell keeps its temperature")
 
 lines!(axh, melt_times ./ day, melt_thicknesses, color = colors[3])
 lines!(axmT, melt_times ./ day, melt_temperatures, color = colors[5])
@@ -303,13 +300,11 @@ nothing # hide
 comparison_top_flux = 30.0 # W m^-2, surface cooling
 comparison_time_step = 1hour
 comparison_stop_time = 60days
-comparison_steps = round(Int, comparison_stop_time / comparison_time_step)
-comparison_save_stride = round(Int, 1day / comparison_time_step)
 initial_comparison_thickness = 0.5
 
 column_grid = RectilinearGrid(size = (1, 1, 16),
                               x = (0, 1), y = (0, 1),
-                              z = SeaIceColumnDiscretization((0, 3)),
+                              z = SeaIceVerticalDiscretization((0, 3)),
                               topology = (Periodic, Periodic, Bounded))
 
 column_thermodynamics = prescribed_salinity_enthalpy_thermodynamics(column_grid;
@@ -325,7 +320,7 @@ column_model = SeaIceModel(column_grid;
     bottom_heat_flux = 0)
 
 set!(column_model, h = initial_comparison_thickness, ℵ = 1)
-set!(column_thermodynamics; bulk_salinity = 0.0, temperature = -5.0)
+set!(column_thermodynamics; bulk_salinity = 0.0, T = -5.0)
 
 slab_grid = RectilinearGrid(size = (1, 1, 1),
                             x = (0, 1), y = (0, 1),
@@ -339,20 +334,29 @@ slab_model = SeaIceModel(slab_grid;
 
 set!(slab_model, h = initial_comparison_thickness, ℵ = 1)
 
-comparison_times = Float64[0]
-column_thickness = Float64[initial_comparison_thickness]
-slab_thickness = Float64[initial_comparison_thickness]
+thickness_history() = (times = Float64[], thickness = Float64[])
 
-for n in 1:comparison_steps
-    time_step!(column_model, comparison_time_step)
-    time_step!(slab_model, comparison_time_step)
-
-    if n % comparison_save_stride == 0
-        push!(comparison_times, n * comparison_time_step)
-        push!(column_thickness, first(interior(column_model.ice_thickness)))
-        push!(slab_thickness, first(interior(slab_model.ice_thickness)))
-    end
+function save_thickness!(simulation, history)
+    push!(history.times, time(simulation))
+    push!(history.thickness, first(interior(simulation.model.ice_thickness)))
+    return nothing
 end
+
+column_history = thickness_history()
+slab_history = thickness_history()
+
+column_simulation = Simulation(column_model; Δt = comparison_time_step, stop_time = comparison_stop_time)
+slab_simulation = Simulation(slab_model; Δt = comparison_time_step, stop_time = comparison_stop_time)
+
+add_callback!(column_simulation, save_thickness!, TimeInterval(1day), parameters = column_history)
+add_callback!(slab_simulation, save_thickness!, TimeInterval(1day), parameters = slab_history)
+
+run!(column_simulation)
+run!(slab_simulation)
+
+comparison_times = column_history.times
+column_thickness = column_history.thickness
+slab_thickness = slab_history.thickness
 
 thickness_comparison = (
     elapsed_days = comparison_stop_time / day,

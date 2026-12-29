@@ -21,7 +21,7 @@ T_b = Tₘ(S, z_b) ,
 ```
 
 where ``S`` is the `salinity` at the ice-water boundary and ``z_b`` is the height of the base of floating ice
-relative to the sea surface (see `ice_base_height`), set by the ice and snow load and by the `liquid_density`
+relative to the sea surface (see `ice_base_height`), set by the ice and snow load and by the `ocean_density`
 of the `PhaseTransitions`.
 
 Both freezing and melting may occur at an ice-water boundary.
@@ -58,7 +58,7 @@ end
 
 @inline function bottom_temperature(i, j, grid, bc::IceWaterThermalEquilibrium, phase_transitions, fields)
     Sₒ = get_tracer(i, j, 1, grid, bc.salinity)
-    zᵇ = ice_base_height(i, j, fields, phase_transitions.liquid_density)
+    zᵇ = ice_base_height(i, j, fields, phase_transitions.ocean_density)
     return melting_temperature(phase_transitions.liquidus, Sₒ, zᵇ)
 end
 

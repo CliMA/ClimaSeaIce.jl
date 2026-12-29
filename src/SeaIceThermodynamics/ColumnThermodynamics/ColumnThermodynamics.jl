@@ -2,16 +2,17 @@ using Oceananigans: prognostic_state, prognostic_fields, restore_prognostic_stat
 using KernelAbstractions: @kernel, @index
 using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
-using Oceananigans.Fields: interior, set!
+using Oceananigans.Fields: CenterField, ZFaceField, ZeroField, interior, set!
+using Oceananigans.ImmersedBoundaries: immersed_cell
 using Oceananigans.Grids: ZDirection, rnode, znode
 using Oceananigans.Operators: Δzᶜᶜᶜ, Δzᶜᶜᶠ, σ⁻, σⁿ
 using Oceananigans.Solvers: BatchedTridiagonalSolver, solve!
 using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper
-using Oceananigans.Utils: launch!, KernelParameters, worksize
+using Oceananigans.Utils: launch!
 
 # Enthalpy/temperature/salinity relations and the moving two-interface vertical coordinate.
 include("column_energy_relations.jl")
-include("sea_ice_column_discretization.jl")
+include("sea_ice_vertical_discretization.jl")
 
 # Closures and the `ColumnEnergyThermodynamics` type, its fields, constructors, and presets.
 include("column_parameterizations.jl")

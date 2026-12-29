@@ -103,6 +103,22 @@ closure_tolerance(expected) = 1e-12 * max(1, abs(expected))
         @test column_value(fluxes.thermodynamics.ice) > 0
         @test total ≈ expected atol=closure_tolerance(expected)
     end
+
+    @testset "Partial concentration melting" begin
+        # Hibler (1979): melting ice volume 𝓋 = ℵ h reduces the concentration at the rate ∂t_𝓋 / 2h
+        grid = RectilinearGrid(size=(), topology=(Flat, Flat, Flat))
+        model = SeaIceModel(grid; top_heat_flux = -200, bottom_heat_flux = 10, timestepper)
+        hⁿ, ℵⁿ = 1, 0.5
+        set!(model, h=hⁿ, ℵ=ℵⁿ)
+
+        total, expected = mass_flux_closure(model, Δt)
+        ℵ⁺ = column_value(model.ice_concentration)
+        𝓋⁺ = ℵ⁺ * column_value(model.ice_thickness)
+
+        @test ℵ⁺ < ℵⁿ
+        @test ℵ⁺ - ℵⁿ ≈ (𝓋⁺ - ℵⁿ * hⁿ) / 2hⁿ
+        @test total ≈ expected atol=closure_tolerance(expected)
+    end
 end
 
 @testset "Thermodynamic mass fluxes: snow + ice [$timestepper]" for timestepper in (:ForwardEuler, :SplitRungeKutta3)
@@ -163,6 +179,67 @@ end
         @test column_value(model.ice_concentration) == 0
         @test column_value(model.snow_thickness) == 0
         @test total ≈ expected atol=closure_tolerance(expected)
+    end
+end
+
+# Sublimation exchanges mass with the atmosphere only: compared with the same half-covered column without it,
+# the column mass changes by -ℵ Jᵛ Δt and the mass exchanged with the ocean is unchanged.
+@testset "Thermodynamic mass fluxes: sublimation [$timestepper]" for timestepper in (:ForwardEuler, :SplitRungeKutta3)
+    Δt = 3600
+    Jᵛ = 1e-5 # kg m⁻² s⁻¹ per unit ice area
+    ℵ  = 0.5
+
+    function stepped_column(sublimation, snow_thickness)
+        grid = RectilinearGrid(size=(), topology=(Flat, Flat, Flat))
+        snow_thermodynamics = isnothing(snow_thickness) ? nothing : snow_slab_thermodynamics(grid)
+        model = SeaIceModel(grid; snow_thermodynamics, sublimation,
+                            top_heat_flux = 100, bottom_heat_flux = 10, timestepper)
+        set!(model, h=1, ℵ=ℵ)
+        isnothing(snow_thickness) || set!(model, hs=snow_thickness)
+        time_step!(model, Δt)
+
+        Mi, Ms = column_masses(model)
+        fluxes = model.mass_fluxes
+        exchange = column_value(fluxes.thermodynamics.ice) +
+                   column_value(fluxes.thermodynamics.snow) +
+                   column_value(fluxes.sublimation)
+
+        return (; Mi, Ms, exchange)
+    end
+
+    @testset "Bare ice" begin
+        sublimating = stepped_column(Jᵛ, nothing)
+        reference = stepped_column(0, nothing)
+
+        @test sublimating.Mi - reference.Mi ≈ -ℵ * Jᵛ * Δt
+        @test sublimating.exchange ≈ reference.exchange
+    end
+
+    @testset "Snow before ice" begin
+        sublimating = stepped_column(Jᵛ, 0.1)
+        reference = stepped_column(0, 0.1)
+
+        @test sublimating.Mi == reference.Mi
+        @test sublimating.Ms - reference.Ms ≈ -ℵ * Jᵛ * Δt
+        @test sublimating.exchange ≈ reference.exchange
+    end
+
+    @testset "Ice after the snow is gone" begin
+        sublimating = stepped_column(Jᵛ, 1e-5)
+        reference = stepped_column(0, 1e-5)
+
+        @test sublimating.Ms ≈ 0 atol=1e-12
+        @test (sublimating.Mi + sublimating.Ms) - (reference.Mi + reference.Ms) ≈ -ℵ * Jᵛ * Δt
+        @test sublimating.exchange ≈ reference.exchange
+    end
+
+    @testset "Deposition" begin
+        sublimating = stepped_column(-Jᵛ, 0.1)
+        reference = stepped_column(0, 0.1)
+
+        @test sublimating.Mi == reference.Mi
+        @test sublimating.Ms - reference.Ms ≈ ℵ * Jᵛ * Δt
+        @test sublimating.exchange ≈ reference.exchange
     end
 end
 

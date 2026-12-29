@@ -1,6 +1,6 @@
 using ClimaSeaIce.SeaIceThermodynamics:
     BulkSalinityDiffusion,
-    SeaIceColumnDiscretization,
+    SeaIceVerticalDiscretization,
     ConductiveTemperatureTransport,
     FixedDrainedIceSalinityProfile,
     FixedSalinityBrinePocketEnergyRelation,
@@ -9,7 +9,7 @@ using ClimaSeaIce.SeaIceThermodynamics:
     LinearizedSurfaceFlux,
     MeltingConstrainedFluxBalance,
     IceWaterThermalEquilibrium,
-    MaykutUntersteinerConductivity,
+    BrinePocketConductivity,
     PrescribedTemperature,
     QuadraticLiquidusEnergyRelation,
     assemble_column_energy_system!,
@@ -32,15 +32,15 @@ using Test
     Nz = 8
     Δz = 1 / Nz
     Δt = 90 * 60.0
-    grid = RectilinearGrid(Float64; size = Nz, z = SeaIceColumnDiscretization((0, 1)),
+    grid = RectilinearGrid(Float64; size = Nz, z = SeaIceVerticalDiscretization((0, 1)),
                            topology = (Flat, Flat, Bounded))
     relation = FixedSalinityBrinePocketEnergyRelation(Float64)
     thermodynamics = prescribed_salinity_enthalpy_thermodynamics(grid;
         relation, salinity_profile = FixedDrainedIceSalinityProfile(Float64),
-        energy_transport = ConductiveTemperatureTransport(conductivity = MaykutUntersteinerConductivity(Float64)),
+        energy_transport = ConductiveTemperatureTransport(conductivity = BrinePocketConductivity(Float64)),
         heat_boundary_conditions = (top = MeltingConstrainedFluxBalance(),
                                     bottom = IceWaterThermalEquilibrium(salinity = 35.0)))
-    set!(thermodynamics; temperature = z -> -2 - 15z)
+    set!(thermodynamics; T = z -> -2 - 15z)
     E⁰ = column_values(thermodynamics.fields.internal_energy)
     Qatm = 80.0 # upward heat loss
     model_fields = (h = ConstantField(1.0), ρi = ConstantField(relation.phase_transitions.density))
@@ -49,7 +49,7 @@ using Test
     E = column_values(thermodynamics.fields.internal_energy)
     T = column_values(thermodynamics.fields.temperature)
     Ts = first(interior(thermodynamics.auxiliary.surface_temperature))
-    zᵇ = -relation.phase_transitions.density / relation.phase_transitions.liquid_density
+    zᵇ = -relation.phase_transitions.density / relation.phase_transitions.ocean_density # the ice floats in seawater
     Tb = melting_temperature(relation.phase_transitions.liquidus, 35.0, zᵇ)
     compute_column_transport_coefficients!(thermodynamics)
     K = column_values(thermodynamics.auxiliary.thermal_conductivity)
@@ -71,14 +71,14 @@ end
     Nz = 8
     Δz = 1 / Nz
     Δt = 90 * 60.0
-    grid = RectilinearGrid(Float64; size = Nz, z = SeaIceColumnDiscretization((0, 1)),
+    grid = RectilinearGrid(Float64; size = Nz, z = SeaIceVerticalDiscretization((0, 1)),
                            topology = (Flat, Flat, Bounded))
     relation = FixedSalinityBrinePocketEnergyRelation(Float64)
     thermodynamics = prescribed_salinity_enthalpy_thermodynamics(grid;
         relation, salinity_profile = 4.0,
         energy_transport = ConductiveTemperatureTransport(conductivity = 2.0),
         heat_boundary_conditions = (top = MeltingConstrainedFluxBalance(), bottom = FluxBoundary()))
-    set!(thermodynamics; temperature = -10.0)
+    set!(thermodynamics; T = -10.0)
     E⁰ = column_values(thermodynamics.fields.internal_energy)
     Q = LinearizedSurfaceFlux(80.0, -10.0, 25.0)
     external = (top = Q, bottom = 0.0)
@@ -116,7 +116,7 @@ end
 end
 
 @testset "Melting surface partitions heat between conduction and ablation" begin
-    grid = RectilinearGrid(size = 1, z = SeaIceColumnDiscretization((0, 1)),
+    grid = RectilinearGrid(size = 1, z = SeaIceVerticalDiscretization((0, 1)),
                            topology = (Flat, Flat, Bounded))
     relation = FixedSalinityBrinePocketEnergyRelation(Float64)
     S = 4.0
@@ -128,7 +128,7 @@ end
         relation, salinity_profile = S,
         energy_transport = ConductiveTemperatureTransport(conductivity = K),
         heat_boundary_conditions = (top = MeltingConstrainedFluxBalance(), bottom = FluxBoundary()))
-    set!(thermodynamics; temperature = T₀)
+    set!(thermodynamics; T = T₀)
     column_step!(thermodynamics, (top = Qᵃ, bottom = 0.0), Δt)
 
     Tₛ = first(interior(thermodynamics.auxiliary.surface_temperature))
@@ -145,7 +145,7 @@ end
 @testset "Column implicit surface temperature solve" begin
     Nz = 8
     grid = RectilinearGrid(size = Nz,
-                           z = SeaIceColumnDiscretization((0, 1)),
+                           z = SeaIceVerticalDiscretization((0, 1)),
                            topology = (Flat, Flat, Bounded))
 
     relation = QuadraticLiquidusEnergyRelation(Float64)
@@ -166,7 +166,7 @@ end
         heat_boundary_conditions = (top = MeltingConstrainedFluxBalance(),
                                     bottom = PrescribedTemperature(base_temperature)))
 
-    set!(thermodynamics; bulk_salinity = 0.0, temperature = z -> base_temperature + 2z)
+    set!(thermodynamics; bulk_salinity = 0.0, T = z -> base_temperature + 2z)
 
     for _ in 1:50
         column_step!(thermodynamics, ext, dt)
@@ -185,22 +185,22 @@ end
 end
 
 @testset "A surface balance without a root fails explicitly" begin
-    grid = RectilinearGrid(size = 1, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = 1, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
     ice = prescribed_salinity_enthalpy_thermodynamics(grid; salinity_profile = 0,
         energy_transport = ConductiveTemperatureTransport(conductivity = 5),
         heat_boundary_conditions = (top = MeltingConstrainedFluxBalance(), bottom = FluxBoundary()))
-    set!(ice; temperature = -5)
+    set!(ice; T = -5)
     Q = LinearizedSurfaceFlux(5, 0, -10)
     @test_throws ErrorException column_step!(ice, (top = Q, bottom = 0), 1)
 end
 
 @testset "Prognostic salinity and surface heat close at the same new state" begin
-    grid = RectilinearGrid(size = 4, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = 4, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
     ice = evolving_salinity_mushy_thermodynamics(grid;
         salinity_transport = BulkSalinityDiffusion(diffusivity = 1e-4),
         energy_transport = ConductiveTemperatureTransport(conductivity = 2),
         heat_boundary_conditions = (top = MeltingConstrainedFluxBalance(), bottom = FluxBoundary()))
-    set!(ice; bulk_salinity = z -> 1 + 6z, temperature = -5)
+    set!(ice; bulk_salinity = z -> 1 + 6z, T = -5)
     E⁰ = sum(interior(ice.fields.internal_energy)) / 4
     column_step!(ice, (top = 20, bottom = 0), 600)
     T = last(interior(ice.fields.temperature))
@@ -213,7 +213,7 @@ end
 @testset "Nonlinear column cooling and warming" begin
     for FT in (Float32, Float64), h in FT[.05, .1, 1], initial_temperature in FT[-.22, -1.8, -5, -10],
         air_temperature in FT[-40, -2], derivative in FT[20, 100], salinity in (FT(4), FixedDrainedIceSalinityProfile(FT)),
-        conductivity in (FT(2), MaykutUntersteinerConductivity(FT)), boundary in (FluxBoundary(), MeltingConstrainedFluxBalance())
+        conductivity in (FT(2), BrinePocketConductivity(FT)), boundary in (FluxBoundary(), MeltingConstrainedFluxBalance())
         # The solver raises non-convergence in these ten configurations: the residual stalls with conductivity iterated
         # to the new state. 03c714e passes them by lagging conductivity, which this tree does not do because it would
         # change every column.
@@ -227,15 +227,15 @@ end
 
         Δt, basal_temperature = FT(5400), FT(-1.8)
         grid = RectilinearGrid(CPU(), FT; size = 8,
-                               z = SeaIceColumnDiscretization((0, h)), topology = (Flat, Flat, Bounded))
-        salinity_profile = salinity isa Number ? salinity : (z -> salinity_at_normalized_height(salinity, z/h))
+                               z = SeaIceVerticalDiscretization((0, h)), topology = (Flat, Flat, Bounded))
+        salinity_profile = salinity # profiles are evaluated at the normalized height above the ice base
         phase = PhaseTransitions(FT; density = 900, heat_capacity = 2100)
         th = prescribed_salinity_enthalpy_thermodynamics(grid;
             relation = FixedSalinityBrinePocketEnergyRelation(FT; phase_transitions = phase),
             salinity_profile,
             energy_transport = ConductiveTemperatureTransport(FT; conductivity),
             heat_boundary_conditions = (top = boundary, bottom = PrescribedTemperature(basal_temperature)))
-        set!(th; temperature = initial_temperature)
+        set!(th; T = initial_temperature)
         initial_energy = vec(Array(interior(th.fields.internal_energy)))
         salinities = vec(Array(interior(th.fields.bulk_salinity)))
         flux = FluxFunction((i, j, grid, T, clock, fields, p) -> p.derivative * (T - p.air_temperature);
@@ -261,14 +261,14 @@ end
 
 @testset "Energy conservation with zero conductivity and evolving salinity" begin
     for FT in (Float32, Float64)
-        grid = RectilinearGrid(CPU(), FT; size = 8, z = SeaIceColumnDiscretization((0, 1)),
+        grid = RectilinearGrid(CPU(), FT; size = 8, z = SeaIceVerticalDiscretization((0, 1)),
                                topology = (Flat, Flat, Bounded))
         th = evolving_salinity_mushy_thermodynamics(grid;
             relation = QuadraticLiquidusEnergyRelation(FT),
             energy_transport = ConductiveTemperatureTransport(FT; conductivity = 0),
             salinity_transport = BulkSalinityDiffusion(FT; diffusivity = 1e-5),
             heat_boundary_conditions = (top = MeltingConstrainedFluxBalance(), bottom = FluxBoundary()))
-        set!(th; bulk_salinity = z -> 4 + z, temperature = -5)
+        set!(th; bulk_salinity = z -> 4 + z, T = -5)
         initial_energy = copy(interior(th.fields.internal_energy))
         for _ in 1:3
             column_step!(th, insulating_fluxes(), FT(10))
