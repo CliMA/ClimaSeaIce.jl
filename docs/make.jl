@@ -17,12 +17,14 @@ example_scripts = [
     "freezing_bucket.jl",
     "melting_in_spring.jl",
     "freezing_of_a_lake.jl",
+    "column_energy_comparison.jl",
     "ice_advected_by_anticyclone.jl",
     "one_dimensional_ice_advection.jl",
     "marginal_ice_advection.jl",
     "landfast_sea_ice.jl",
     "ice_advected_past_an_obstacle.jl",
-    "arctic_basin_seasonal_cycle.jl"
+    "arctic_basin_seasonal_cycle.jl",
+    "antarctic_slope_current_model.jl"
 ]
 
 for filename in example_scripts
@@ -34,12 +36,14 @@ example_pages = [
     "Freezing bucket" => "literated/freezing_bucket.md",
     "Melting in Spring" => "literated/melting_in_spring.md",
     "Freezing of a Lake" => "literated/freezing_of_a_lake.md",
+    "Column energy comparison" => "literated/column_energy_comparison.md",
     "Ice advected by anticyclone" => "literated/ice_advected_by_anticyclone.md",
     "One-dimensional ice advection" => "literated/one_dimensional_ice_advection.md",
     "Marginal sea ice advection" => "literated/marginal_ice_advection.md",
     "Landfast sea ice" => "literated/landfast_sea_ice.md",
     "Ice advected past an obstacle" => "literated/ice_advected_past_an_obstacle.md",
-    "Arctic basin seasonal cycle" => "literated/arctic_basin_seasonal_cycle.md"
+    "Arctic basin seasonal cycle" => "literated/arctic_basin_seasonal_cycle.md",
+    "Antarctic Slope Current" => "literated/antarctic_slope_current_model.md"
 ]
 
 #####
@@ -60,6 +64,7 @@ pages = [
 
     "Physics" => [
         "Thermodynamics" => "physics/thermodynamics.md",
+        "Column energy thermodynamics" => "physics/column_energy_thermodynamics.md",
         "Layered snow + ice implementation" => "physics/layered_snow_ice_implementation.md",
         "Dynamics and Rheology" => "physics/dynamics_and_rheology.md",
         "Discrete strain and stress" => "physics/discrete_strain_and_stress.md",

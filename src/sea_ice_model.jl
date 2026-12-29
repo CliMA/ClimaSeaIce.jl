@@ -11,15 +11,16 @@ using Oceananigans.TimeSteppers: TimeStepper
 using Oceananigans.Utils: prettysummary
 
 using .SeaIceDynamics: materialize_solver, maybe_extended_grid
-using .SeaIceThermodynamics: PrescribedTemperature, FluxFunction,
+using .SeaIceThermodynamics: PrescribedTemperature, FluxFunction, SlabThermodynamics,
                              PhaseTransitions, internal_flux_function,
-                             writable_top_surface_temperature
+                             writable_top_surface_temperature,
+                             ColumnEnergyThermodynamics, initialize_column_interfaces!
 using .SeaIceThermodynamics.HeatBoundaryConditions: flux_summary
 
 @inline instantiate(T::DataType) = T()
 @inline instantiate(T) = T
 
-struct SeaIceModel{GR, TD, SNT, D, TS, CL, U, T, IT, IC, SNH, ID, SND, PT, CT, SP, MFX, STF, A, F, Arch} <: AbstractModel{TS, Arch}
+struct SeaIceModel{GR, TD, SNT, D, TS, CL, U, T, IT, IC, SNH, ID, SND, PT, CT, SP, SB, MFX, STF, A, F, Arch} <: AbstractModel{TS, Arch}
     architecture :: Arch
     grid :: GR
     clock :: CL
@@ -43,6 +44,7 @@ struct SeaIceModel{GR, TD, SNT, D, TS, CL, U, T, IT, IC, SNH, ID, SND, PT, CT, S
     # External boundary conditions
     external_heat_fluxes :: STF
     snowfall :: SP
+    sublimation :: SB
     # Diagnostics (kg m⁻² s⁻¹)
     mass_fluxes :: MFX
     # Numerics
@@ -68,6 +70,7 @@ end
                 ice_thermodynamics          = sea_ice_slab_thermodynamics(grid),
                 snow_thermodynamics         = nothing,
                 snowfall                    = 0,
+                sublimation                 = 0,
                 dynamics                    = nothing,
                 forcing                     = NamedTuple())
 
@@ -78,11 +81,11 @@ The model evolves sea-ice thickness `h`, concentration `ℵ`, optional salinity
 `S`, optional snow thickness `hs`, and, when `dynamics` is provided, the
 horizontal ice velocity components `u` and `v`.
 
-The field `mass_fluxes` holds three diagnostics (kg m⁻² s⁻¹) written by the thermodynamic step:
+The field `mass_fluxes` holds four diagnostics (kg m⁻² s⁻¹) written by the thermodynamic step:
 `mass_fluxes.thermodynamics.ice` and `mass_fluxes.thermodynamics.snow`, the per-step mass tendencies
-of the ice and snow slabs (their sum is the mass exchanged with the ocean), and
-`mass_fluxes.intercepted_snowfall`, the snowfall absorbed by the ice. These are excluded from
-`fields(model)` and the prognostic state.
+of the ice and snow slabs, `mass_fluxes.intercepted_snowfall`, the snowfall absorbed by the ice, and
+`mass_fluxes.sublimation`, the mass lost to sublimation. The mass exchanged with the ocean is
+`thermodynamics.ice + thermodynamics.snow + sublimation`. These are excluded from `fields(model)`.
 
 Arguments
 =========
@@ -120,6 +123,10 @@ Keyword Arguments
                          model allocates prognostic snow thickness `hs`.
 - `snowfall`: Snowfall forcing applied only when `snow_thermodynamics` is
               present. May be a constant, `Field`, or `FieldTimeSeries`.
+- `sublimation`: Sublimation mass flux (kg m⁻² s⁻¹) per unit ice area, taken from the snow first
+                 and then the ice. Negative values are deposition, which adds snow, or ice when
+                 there is no `snow_thermodynamics`. Its latent heat belongs in `top_heat_flux`.
+                 May be a constant or `Field`. Default: 0.
 - `dynamics`: Optional sea-ice dynamics model, for example,
               `SeaIceMomentumEquation(grid)`.
 - `forcing`: Additional model forcing passed through `model_forcing`.
@@ -141,11 +148,16 @@ function SeaIceModel(grid;
                      ice_thermodynamics          = sea_ice_slab_thermodynamics(grid),
                      snow_thermodynamics         = nothing,
                      snowfall                    = 0,
+                     sublimation                 = 0,
                      dynamics                    = nothing,
                      forcing                     = NamedTuple())
 
     # TODO: pass `clock` into `field`, so functions can be time-dependent?
-    # Wrap ice_consolidation_thickness in a field
+    # Wrap ice_consolidation_thickness in a field, a number with the float type of the grid
+    if ice_consolidation_thickness isa Number
+        ice_consolidation_thickness = convert(eltype(grid), ice_consolidation_thickness)
+    end
+
     ice_consolidation_thickness = field((Center, Center, Nothing), ice_consolidation_thickness, grid)
 
     tracers = tupleit(tracers) # supports tracers=:c keyword argument (for example)
@@ -198,6 +210,8 @@ function SeaIceModel(grid;
         snowfall = field((Center, Center, Nothing), snowfall, grid)
     end
 
+    sublimation = field((Center, Center, Nothing), sublimation, grid)
+
     # Adding sea-ice thickness and concentration to prognostic fields if not there already
     prognostic_fields = merge(tracers, (; h = ice_thickness, ℵ = ice_concentration))
 
@@ -214,6 +228,8 @@ function SeaIceModel(grid;
         merge(prognostic_fields, (; S = ice_salinity))
     end
 
+    thermodynamic_prognostic_fields = component_prognostic_fields(ice_thermodynamics)
+    prognostic_fields = merge(prognostic_fields, thermodynamic_prognostic_fields)
     prognostic_fields = isnothing(dynamics) ? prognostic_fields : merge(prognostic_fields, velocities)
 
     # TODO: should we have ice thickness and concentration as part of the tracers or
@@ -230,7 +246,7 @@ function SeaIceModel(grid;
 
     if !isnothing(ice_thermodynamics)
         if isnothing(top_heat_flux)
-            if isnothing(snow_thermodynamics) &&
+            if isnothing(snow_thermodynamics) && ice_thermodynamics isa SlabThermodynamics &&
                ice_thermodynamics.heat_boundary_conditions.top isa PrescribedTemperature
                 # Default: external top flux is in equilibrium with internal fluxes.
                 # Build a FluxFunction wrapper using the model's shared phase transitions.
@@ -259,7 +275,8 @@ function SeaIceModel(grid;
 
     mass_fluxes = (thermodynamics = (ice  = Field{Center, Center, Nothing}(grid),
                                      snow = Field{Center, Center, Nothing}(grid)),
-                   intercepted_snowfall = Field{Center, Center, Nothing}(grid))
+                   intercepted_snowfall = Field{Center, Center, Nothing}(grid),
+                   sublimation = Field{Center, Center, Nothing}(grid))
 
     arch = architecture(grid)
 
@@ -281,6 +298,7 @@ function SeaIceModel(grid;
                        dynamics,
                        external_heat_fluxes,
                        snowfall,
+                       sublimation,
                        mass_fluxes,
                        timestepper,
                        advection)
@@ -301,6 +319,10 @@ function Oceananigans.Fields.set!(model::SIM; h=nothing, ℵ=nothing, hs=nothing
             throw(ArgumentError("Cannot set snow thickness `hs` on a SeaIceModel without snow (model.snow_thickness is nothing)."))
         end
         set!(model.snow_thickness, hs)
+    end
+
+    if !isnothing(h) && model.ice_thermodynamics isa ColumnEnergyThermodynamics
+        initialize_column_interfaces!(model.grid, model.ice_thickness)
     end
 
     return nothing
@@ -384,6 +406,7 @@ function Oceananigans.TimeSteppers.update_state!(model::SIM, callbacks=[])
     mask_immersed_field_xy!(model.mass_fluxes.thermodynamics.ice,   k=Nz)
     mask_immersed_field_xy!(model.mass_fluxes.thermodynamics.snow,  k=Nz)
     mask_immersed_field_xy!(model.mass_fluxes.intercepted_snowfall, k=Nz)
+    mask_immersed_field_xy!(model.mass_fluxes.sublimation,          k=Nz)
 
     return nothing
 end
