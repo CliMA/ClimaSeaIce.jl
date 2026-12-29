@@ -1,5 +1,6 @@
 using Oceananigans.BoundaryConditions: step_boundary_conditions!
 using Oceananigans.TimeSteppers: SplitRungeKuttaTimeStepper
+using Oceananigans.Utils: kernel_time_step
 
 using .SeaIceDynamics: time_step_momentum!
 using .SeaIceThermodynamics: thermodynamic_time_step!
@@ -80,6 +81,7 @@ References
 - Silvestri, S., Campin, J.-M., Wagner, G. L., Constantinou, N. C., Lee, X. K., and Ferrari, R. (2026). A low-storage Runge-Kutta framework for nonlinear free-surface ocean models. J. Adv. Model. Earth Sy. Submitted in April 2026. doi:10.22541/essoar.15002225/v1.
 """
 function Oceananigans.TimeSteppers.rk_substep!(model::RKSeaIceModel, Δτ, callbacks)
+    Δτ = kernel_time_step(architecture(model.grid), model.grid, Δτ)
 
     # Compute advective tendencies and update advected tracers
     compute_tendencies!(model, Δτ)
