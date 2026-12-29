@@ -156,7 +156,7 @@ T_b = T_m(S, z_b) , \qquad z_b = - \frac{\rho_i h_i + \rho_s h_s}{\rho_w} ,
 ```
 
 where ``z_b`` is the height of the base of floating ice relative to the sea surface, set by the weight of the
-overlying ice and snow, and ``\rho_w`` is the `liquid_density` of [`PhaseTransitions`](@ref), the same density
+overlying ice and snow, and ``\rho_w`` is the `ocean_density` of [`PhaseTransitions`](@ref), the same density
 that sets the freeboard for snow-ice formation.
 
 This is appropriate when the ocean mixed layer is well-mixed and maintains thermal
@@ -315,8 +315,8 @@ own type parameters.
 
 !!! note "Layered snow + ice coupling"
     The layered path in `_layered_thermodynamic_time_step!` assumes that
-    each layer's flux carries a `.conductivity` field and that the coupling
-    is `IceSnowConductiveFlux` (resistors in series). Replacing the
+    each layer's flux is a `ConductiveFlux` and that the coupling is
+    `IceSnowConductiveFlux` (resistors in series). Replacing the
     internal flux with a non-conductive formulation in the layered case
     requires changes to the layered kernel and is out of scope for the
     current refactor.
