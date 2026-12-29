@@ -57,15 +57,12 @@ end
     kᵇ = max(k - 1, 1)
     kᵗ = min(k, Nz)
     κT = energy_transport.conductivity
-    κE = energy_transport.diffusivity
 
     @inbounds begin
         Tᵇ = fields.temperature[i, j, kᵇ]
         Tᵗ = fields.temperature[i, j, kᵗ]
         Sᵇ = fields.bulk_salinity[i, j, kᵇ]
         Sᵗ = fields.bulk_salinity[i, j, kᵗ]
-        ∂E_T = (fields.temperature_energy_derivative[i, j, kᵇ] + fields.temperature_energy_derivative[i, j, kᵗ]) / 2
-        ∂S_T = (fields.temperature_salinity_derivative[i, j, kᵇ] + fields.temperature_salinity_derivative[i, j, kᵗ]) / 2
     end
 
     Δzᵇ = Δzᶜᶜᶜ(i, j, kᵇ, grid)
@@ -75,17 +72,13 @@ end
     Kᶠ = face_thermal_conductivity(κT, Tᵇ, Sᵇ, Δzᵇ, Tᵗ, Sᵗ, Δzᵗ)
     K  = ifelse(kᵇ == kᵗ, Kᶜ, Kᶠ)
 
-    @inbounds begin
-        auxiliary.thermal_conductivity[i, j, k] = K
-        auxiliary.effective_energy_diffusivity[i, j, k] = K * ∂E_T + κE
-        auxiliary.salinity_coupling_diffusivity[i, j, k] = K * ∂S_T
-    end
+    @inbounds auxiliary.thermal_conductivity[i, j, k] = K
 end
 
 """
     compute_column_transport_coefficients!(thermodynamics)
 
-Compute the face-centered energy transport coefficients of the semi-implicit energy solve.
+Compute the face thermal conductivity of the semi-implicit energy solve.
 """
 function compute_column_transport_coefficients!(thermodynamics::ColumnEnergyThermodynamics)
     grid = thermodynamics.fields.internal_energy.grid
@@ -116,15 +109,15 @@ end
 @inline diffusion_factor(i, j, kᶜ, kᶠ, grid, K::Number, Δt) = Δt * K / (Δzᶜᶜᶜ(i, j, kᶜ, grid) * Δzᶜᶜᶠ(i, j, kᶠ, grid))
 @inline diffusion_factor(i, j, kᶜ, kᶠ, grid, K, Δt) = diffusion_factor(i, j, kᶜ, kᶠ, grid, @inbounds(K[i, j, kᶠ]), Δt)
 
-@inline previous_to_current_column_metric_ratio(i, j, k, grid::SeaIceColumnGrid) = previous_column_height(grid, i, j) / column_height(grid, i, j)
+@inline previous_to_current_column_metric_ratio(i, j, k, grid::SeaIceColumnGrid) = previous_column_height(i, j, grid) / column_height(i, j, grid)
 
-# Swept-face displacement: base motion plus the thickness-stretch term (σⁿ - σ⁻) r.
+# Swept-face displacement: base motion plus the thickness-stretch term (σⁿ - σ⁻) (r - rᵇ).
 @inline function column_face_displacement(i, j, k, grid::SeaIceColumnGrid)
     z = sea_ice_discretization(grid)
     δbase = @inbounds z.zᵇⁿ[i, j, 1] - z.zᵇ⁻[i, j, 1]
     σᶜᶜⁿ = σⁿ(i, j, k, grid, Center(), Center(), Face())
     σᶜᶜ⁻ = σ⁻(i, j, k, grid, Center(), Center(), Face())
-    return δbase + (σᶜᶜⁿ - σᶜᶜ⁻) * rnode(i, j, k, grid, Center(), Center(), Face())
+    return δbase + (σᶜᶜⁿ - σᶜᶜ⁻) * column_reference_height(i, j, k, grid, Face())
 end
 
 const ColumnDirichletBoundary = Union{PrescribedTemperature, IceWaterThermalEquilibrium}
@@ -133,31 +126,42 @@ const ColumnDirichletBoundary = Union{PrescribedTemperature, IceWaterThermalEqui
 @inline column_bottom_reference_temperature(bc::ColumnDirichletBoundary, i, j, grid, fields, relation, model_fields) =
     bottom_temperature(i, j, grid, bc, relation.phase_transitions, model_fields)
 
-# Congelation at a Dirichlet base lays down ice at the interface temperature (the BL99 new-ice enthalpy).
-@inline moving_bottom_boundary_value(boundary, i, j, grid, fields, relation, model_fields) = @inbounds fields.internal_energy[i, j, 1]
+# Congelation at a Dirichlet base lays down ice at the interface temperature (the BL99 new-ice enthalpy); other bases
+# sweep in `default`, the start-of-step energy of the bottom cell.
+@inline moving_bottom_boundary_value(boundary, i, j, grid, fields, relation, model_fields, default) = default
 
-@inline function moving_bottom_boundary_value(boundary::ColumnDirichletBoundary, i, j, grid, fields, relation, model_fields)
+@inline function moving_bottom_boundary_value(boundary::ColumnDirichletBoundary, i, j, grid, fields, relation, model_fields, default)
     Tᵇ = bottom_temperature(i, j, grid, boundary, relation.phase_transitions, model_fields)
     return internal_energy(relation, Tᵇ, @inbounds(fields.bulk_salinity[i, j, 1]))
 end
 
-# Upwind value swept across face k; the bottom face sweeps in `cᵇ` when the ice grows.
+# Integral of the piecewise-constant old profile over every layer swept by face k, so a face may cross several layers.
+# Beyond the old column the sweep takes `cᵇ` below the base and the top-cell value above the surface.
 @inline function moving_face_displacement_flux(i, j, k, grid, c, cᵇ)
     Nz = size(grid, 3)
     δz = column_face_displacement(i, j, k, grid)
+    σ = σ⁻(i, j, k, grid, Center(), Center(), Face())
+    zᶠ = σ * rnode(i, j, k, grid, Center(), Center(), Face())
+    zˡ, zᵘ = minmax(zᶠ, zᶠ + δz)
+    integral = zero(δz)
 
     @inbounds begin
-        interior_value = ifelse(δz >= 0, c[i, j, min(k, Nz)], c[i, j, max(k-1, 1)])
-        value = ifelse((k == 1) & (δz < 0), cᵇ, interior_value)
+        for n in 1:Nz
+            zₙ   = σ * rnode(i, j, n, grid, Center(), Center(), Face())
+            zₙ₊₁ = σ * rnode(i, j, n+1, grid, Center(), Center(), Face())
+            integral += max(min(zᵘ, zₙ₊₁) - max(zˡ, zₙ), zero(δz)) * c[i, j, n]
+        end
+        zᵇ = σ * rnode(i, j, 1, grid, Center(), Center(), Face())
+        zᵗ = σ * rnode(i, j, Nz+1, grid, Center(), Center(), Face())
+        integral += max(min(zᵘ, zᵇ) - zˡ, zero(δz)) * cᵇ
+        integral += max(zᵘ - max(zˡ, zᵗ), zero(δz)) * c[i, j, Nz]
     end
 
-    return δz * value
+    return ifelse(δz > 0, integral, -integral)
 end
-
-@inline salinity_coupling_flux(i, j, k, grid, C, S) = @inbounds(- C[i, j, k] * (S[i, j, k] - S[i, j, k-1]) / Δzᶜᶜᶠ(i, j, k, grid))
 
 @inline column_boundary_temperature_conductance(i, j, kᶠ, kᶜ, grid, auxiliary) = @inbounds 2 * auxiliary.thermal_conductivity[i, j, kᶠ] / Δzᶜᶜᶜ(i, j, kᶜ, grid)
 
-@inline column_consolidated(consolidation_thickness, grid, i, j) = column_height(grid, i, j) ≥ @inbounds consolidation_thickness[i, j, 1]
+@inline column_consolidated(height, consolidation_thickness) = (height > 0) & (height ≥ consolidation_thickness)
 
 @inline column_energy_to_complete_melt(relation, E, S, Δz) = (complete_melt_energy(relation, S) - E) * Δz

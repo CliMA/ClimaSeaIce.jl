@@ -13,7 +13,7 @@ using Oceananigans.Utils: prettysummary
 using .SeaIceDynamics: materialize_solver, maybe_extended_grid
 using .SeaIceThermodynamics: PrescribedTemperature, FluxFunction, SlabThermodynamics,
                              PhaseTransitions, internal_flux_function,
-                             writable_top_surface_temperature,
+                             writable_top_surface_temperature, validate_snow_coupling,
                              ColumnEnergyThermodynamics, initialize_column_interfaces!
 using .SeaIceThermodynamics.HeatBoundaryConditions: flux_summary
 
@@ -244,6 +244,8 @@ function SeaIceModel(grid;
         ice_thermodynamics = writable_top_surface_temperature(ice_thermodynamics, grid)
     end
 
+    validate_snow_coupling(ice_thermodynamics, snow_thermodynamics)
+
     if !isnothing(ice_thermodynamics)
         if isnothing(top_heat_flux)
             if isnothing(snow_thermodynamics) && ice_thermodynamics isa SlabThermodynamics &&
@@ -321,12 +323,14 @@ function Oceananigans.Fields.set!(model::SIM; h=nothing, ℵ=nothing, hs=nothing
         set!(model.snow_thickness, hs)
     end
 
-    if !isnothing(h) && model.ice_thermodynamics isa ColumnEnergyThermodynamics
-        initialize_column_interfaces!(model.grid, model.ice_thickness)
-    end
+    isnothing(h) || sync_column_grid_interfaces!(model.ice_thermodynamics, model.grid, model.ice_thickness)
 
     return nothing
 end
+
+# A resolved column grid follows the ice thickness.
+sync_column_grid_interfaces!(ice_thermodynamics, grid, ice_thickness) = nothing
+sync_column_grid_interfaces!(::ColumnEnergyThermodynamics, grid, ice_thickness) = initialize_column_interfaces!(grid, ice_thickness)
 
 Oceananigans.Fields.set!(model::SIM, new_clock::Clock) = set!(model.clock, new_clock)
 

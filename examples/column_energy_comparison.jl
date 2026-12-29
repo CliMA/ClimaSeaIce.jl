@@ -222,8 +222,10 @@ nothing # hide
 
 # ## Surface melting
 #
-# A `MeltingConstrainedFluxBalance` top warms the top cell until it reaches complete melt; the remaining requested
-# flux is a Stefan residual that moves the column surface down and thins the ice.
+# A `MeltingConstrainedFluxBalance` top holds the surface at the melting point of the top cell, and the heat that
+# conduction does not carry into the column melts the ice. This column does not conduct, so all of the surface heat
+# melts ice, and each layer is removed at the energy that melts it. Near its melting point this saline ice is mostly
+# brine, so it melts much faster than fresh ice would.
 
 melt_grid = RectilinearGrid(size = 4, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
 
@@ -271,12 +273,12 @@ melt_fig = Figure(size = (980, 520))
 axh = Axis(melt_fig[1, 1],
            xlabel = "Time (days)",
            ylabel = "Ice thickness (m)",
-           title = "Surface melt from the Stefan residual")
+           title = "Surface melt from the surface balance")
 
 axmT = Axis(melt_fig[2, 1],
             xlabel = "Time (days)",
             ylabel = "Top-cell temperature (°C)",
-            title = "The top cell warms to complete melt")
+            title = "Without conduction the top cell keeps its temperature")
 
 lines!(axh, melt_times ./ day, melt_thicknesses, color = colors[3])
 lines!(axmT, melt_times ./ day, melt_temperatures, color = colors[5])

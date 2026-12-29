@@ -1,8 +1,9 @@
 using Oceananigans: prognostic_state, prognostic_fields, restore_prognostic_state!
 using KernelAbstractions: @kernel, @index
-using RootSolvers: SecantMethod, find_zero, CompactSolution
 using Oceananigans.Architectures: architecture
-using Oceananigans.Fields: CenterField, ZFaceField, interior, set!
+using Oceananigans.BoundaryConditions: fill_halo_regions!
+using Oceananigans.Fields: CenterField, ZFaceField, ZeroField, interior, set!
+using Oceananigans.ImmersedBoundaries: immersed_cell
 using Oceananigans.Grids: ZDirection, rnode, znode
 using Oceananigans.Operators: Δzᶜᶜᶜ, Δzᶜᶜᶠ, σ⁻, σⁿ
 using Oceananigans.Solvers: BatchedTridiagonalSolver, solve!
