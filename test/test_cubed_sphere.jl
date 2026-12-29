@@ -33,6 +33,29 @@ using Test
     end
 end
 
+@testset "FluxFunction with Field parameters on a cubed sphere" begin
+    grid = ConformalCubedSphereGrid(CPU(), Float32; panel_size=(12, 12, 1), z=(-1, 0),
+                                   horizontal_direction_halo=3, z_halo=1)
+    Q = Field{Center, Center, Nothing}(grid)
+    for r in 1:6
+        set!(getregion(Q, r), 100f0 * r)
+    end
+    @inline flux(i, j, grid, T, clock, fields, p) = @inbounds p.Q[i, j, 1]
+
+    for timestepper in (:ForwardEuler, :SplitRungeKutta3)
+        with_function = SeaIceModel(grid; timestepper, top_heat_flux=FluxFunction(flux; parameters=(; Q)))
+        with_field = SeaIceModel(grid; timestepper, top_heat_flux=Q)
+        for model in (with_function, with_field)
+            set!(model; h=1, ℵ=1)
+            time_step!(model, 600)
+        end
+
+        h = [interior(getregion(with_function.ice_thickness, r)) for r in 1:6]
+        @test h == [interior(getregion(with_field.ice_thickness, r)) for r in 1:6]
+        @test allunique(first.(h))
+    end
+end
+
 @testset "Ice and snow on a cubed sphere with immersed land" begin
     cube = ConformalCubedSphereGrid(CPU(), Float32; panel_size=(12, 12, 4), z=(-40, 0),
                                    horizontal_direction_halo=3, z_halo=2)

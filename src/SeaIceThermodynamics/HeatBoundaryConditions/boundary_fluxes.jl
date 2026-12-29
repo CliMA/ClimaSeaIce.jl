@@ -39,6 +39,13 @@ function Adapt.adapt_structure(to, ff::FluxFunction{P, T}) where {P, T}
                            adapt(to, ff.parameters))
 end
 
+# Written by hand because the constructor takes `T` as a type parameter, which `@regional` cannot pass.
+getregion(ff::FluxFunction{P, T}, r) where {P, T} =
+    FluxFunction{T}(_getregion(ff.func, r), _getregion(ff.parameters, r))
+
+_getregion(ff::FluxFunction{P, T}, r) where {P, T} =
+    FluxFunction{T}(getregion(ff.func, r), getregion(ff.parameters, r))
+
 Base.summary(flux::FluxFunction{<:Nothing}) = string("FluxFunction of ", summary(flux.func))
 
 Base.summary(flux::FluxFunction) = string("FluxFunction of ",

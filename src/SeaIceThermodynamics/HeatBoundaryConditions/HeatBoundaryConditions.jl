@@ -8,6 +8,8 @@ export MeltingConstrainedFluxBalance,
 using Adapt: Adapt, adapt
 using Oceananigans: Oceananigans
 
+import Oceananigans.Utils: getregion, _getregion
+
 """
     PrescribedTemperature()
 
