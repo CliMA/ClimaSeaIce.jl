@@ -33,10 +33,10 @@ Adapt.adapt_structure(to, f::LinearizedSurfaceFlux) =
                           adapt(to, f.temperature_derivative))
 
 @inline function getflux(f::LinearizedSurfaceFlux, i, j, grid, T, clock, model_fields)
-    Q = getflux(f.reference_flux, i, j, grid, T, clock, model_fields)
+    Q    = getflux(f.reference_flux, i, j, grid, T, clock, model_fields)
     Tref = getflux(f.reference_temperature, i, j, grid, T, clock, model_fields)
-    slope = getflux(f.temperature_derivative, i, j, grid, T, clock, model_fields)
-    return Q + slope * (T - Tref)
+    dQ_T = getflux(f.temperature_derivative, i, j, grid, T, clock, model_fields)
+    return Q + dQ_T * (T - Tref)
 end
 
 # Tuples
