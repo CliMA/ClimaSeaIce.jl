@@ -4,7 +4,7 @@ using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.DistributedComputations: synchronize_communication!
 using Oceananigans.Grids: AbstractGrid, Flat, topology, halo_size
-using Oceananigans.Utils: worksize
+using Oceananigans.Utils: worksize, getregion
 
 using ClimaSeaIce: default_sea_ice_boundary_conditions
 
@@ -181,7 +181,9 @@ function Auxiliaries(r::ElastoViscoPlasticRheology, grid::AbstractGrid)
     _viscosity_kernel! = configure_kernel(arch, grid, parameters, _compute_evp_viscosities!)[1]
     _stresses_kernel!  = configure_kernel(arch, grid, parameters, _compute_evp_stresses!)[1]
 
-    parameters = KernelParameters(axes(P.data, 1), axes(P.data, 2))
+    # A cubed sphere stores one pressure array per panel, all with the same axes.
+    pressure = getregion(P, 1).data
+    parameters = KernelParameters(axes(pressure, 1), axes(pressure, 2))
     _initialize_rhology! = configure_kernel(arch, grid, parameters, _initialize_evp_rhology!)[1]
 
     fields  = (; σ₁₁, σ₂₂, σ₁₂, ζᶠᶠᶜ, ζᶜᶜᶜ, Δ, α, uⁿ, vⁿ, P)

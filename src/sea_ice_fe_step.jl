@@ -53,7 +53,7 @@ function dynamic_time_step!(model::FESeaIceModel, Δt)
     Gⁿ = model.timestepper.Gⁿ
     ℵᵐⁱⁿ = minimum_ice_concentration(eltype(grid), model.advection)
 
-    launch!(arch, grid, :xy, _dynamic_step_tracers!, h, ℵ, h, ℵ, hs, hs, tracers, Gⁿ, Δt, ℵᵐⁱⁿ)
+    @apply_regionally launch!(arch, grid, :xy, _dynamic_step_tracers!, h, ℵ, h, ℵ, hs, hs, tracers, Gⁿ, Δt, ℵᵐⁱⁿ)
 
     return nothing
 end

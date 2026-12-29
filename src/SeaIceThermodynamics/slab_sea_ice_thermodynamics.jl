@@ -28,6 +28,8 @@ Adapt.adapt_structure(to, t::SlabThermodynamics) =
                        Adapt.adapt(to, t.internal_heat_flux),
                        Adapt.adapt(to, t.concentration_evolution))
 
+@regional SlabThermodynamics, PrescribedTemperature, IceWaterThermalEquilibrium
+
 const SSIT = SlabThermodynamics
 
 """
@@ -61,6 +63,10 @@ end
 Oceananigans.fields(therm::SSIT) = (; Tu = therm.top_surface_temperature)
 Oceananigans.prognostic_fields(therm::SSIT) = NamedTuple()
 
+# Prescribed temperature may share its backing arrays with a surface flux computation.
+surface_temperature_field(T, grid) = field((Center, Center, Nothing), T, grid)
+surface_temperature_field(T::MultiRegionObject, grid) = Field{Center, Center, Nothing}(grid; data=T)
+
 """
     SlabThermodynamics(grid; kw...)
 
@@ -89,7 +95,7 @@ function SlabThermodynamics(grid;
     if isnothing(top_surface_temperature)
         if top_heat_boundary_condition isa PrescribedTemperature
             top_surface_temperature = top_heat_boundary_condition.temperature
-            top_surface_temperature = field((Center, Center, Nothing), top_surface_temperature, grid)
+            top_surface_temperature = surface_temperature_field(top_surface_temperature, grid)
         else
             top_surface_temperature = Field{Center, Center, Nothing}(grid)
         end

@@ -391,15 +391,15 @@ function Oceananigans.TimeSteppers.update_state!(model::SIM, callbacks=[])
     update_model_field_time_series!(model, model.clock)
 
     foreach(prognostic_fields(model)) do field
-        mask_immersed_field_xy!(field, k=size(model.grid, 3))
+        @apply_regionally mask_immersed_field_xy!(field, k=size(model.grid, 3))
         fill_halo_regions!(field, model.clock, fields(model))
     end
 
     Nz = size(model.grid, 3)
-    mask_immersed_field_xy!(model.mass_fluxes.thermodynamics.ice,   k=Nz)
-    mask_immersed_field_xy!(model.mass_fluxes.thermodynamics.snow,  k=Nz)
-    mask_immersed_field_xy!(model.mass_fluxes.intercepted_snowfall, k=Nz)
-    mask_immersed_field_xy!(model.mass_fluxes.sublimation,          k=Nz)
+    @apply_regionally mask_immersed_field_xy!(model.mass_fluxes.thermodynamics.ice,   k=Nz)
+    @apply_regionally mask_immersed_field_xy!(model.mass_fluxes.thermodynamics.snow,  k=Nz)
+    @apply_regionally mask_immersed_field_xy!(model.mass_fluxes.intercepted_snowfall, k=Nz)
+    @apply_regionally mask_immersed_field_xy!(model.mass_fluxes.sublimation,          k=Nz)
 
     return nothing
 end

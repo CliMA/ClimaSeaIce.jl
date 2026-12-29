@@ -27,6 +27,10 @@ if TEST_GROUP == "all" || TEST_GROUP == "enthalpy"
     end
 end
 
+if TEST_GROUP in ("all", "timestepping", "cubed_sphere")
+    include("test_cubed_sphere.jl")
+end
+
 if TEST_GROUP == "all" || TEST_GROUP == "advection"
     include("test_sea_ice_advection.jl")
 end

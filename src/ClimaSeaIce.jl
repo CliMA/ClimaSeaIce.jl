@@ -43,7 +43,7 @@ using Oceananigans.Grids: Face, RectilinearGrid, LatitudeLongitudeGrid, Orthogon
 using Oceananigans.ImmersedBoundaries: ImmersedBoundaries, ImmersedBoundaryGrid
 using Oceananigans.Operators: Axᶠᶜᶜ, Ayᶜᶠᶜ, Azᶜᶜᶜ, Δzᶠᶜᶜ, Δzᶜᶠᶜ, δxᶜᵃᵃ, δyᵃᶜᵃ
 using Oceananigans.TimeSteppers: tick!, Clock, update_state!
-using Oceananigans.Utils: launch!, prettytime
+using Oceananigans.Utils: @apply_regionally, launch!, prettytime
 
 @inline ice_mass(i, j, k, grid, h, ℵ, ρ) = @inbounds h[i, j, k] * ρ[i, j, k] * ℵ[i, j, k]
 
@@ -53,6 +53,9 @@ assumed_sea_ice_field_location(name) = name === :u  ? (Face,   Center, Nothing) 
 
 function default_sea_ice_boundary_conditions(grid, name)
     bcs = FieldBoundaryConditions(grid, instantiate.(assumed_sea_ice_field_location(name)))
+    # A cubed sphere already has a set of connected boundary conditions per panel.
+    bcs isa FieldBoundaryConditions || return bcs
+
     if (name === :u || name === :v) && bcs.north isa BoundaryCondition && bcs.north.classification isa Zipper
         north = BoundaryCondition(bcs.north.classification, - bcs.north.condition)
         bcs = FieldBoundaryConditions(bcs.west, bcs.east, bcs.south, north, bcs.bottom, bcs.top, bcs.immersed)

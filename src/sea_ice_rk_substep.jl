@@ -9,6 +9,8 @@ const RKSeaIceModel = SeaIceModel{<:Any, <:Any, <:Any, <:Any, <:SplitRungeKuttaT
 
 Oceananigans.TimeSteppers.step_lagrangian_particles!(model::SeaIceModel, Δτ) = nothing
 
+copy_ice_data!(dest, src) = (parent(dest) .= parent(src))
+
 """
     cache_current_fields!(model::RKSeaIceModel)
 
@@ -37,7 +39,7 @@ function Oceananigans.TimeSteppers.cache_current_fields!(model::RKSeaIceModel)
     for name in keys(model_fields)
         Ψ⁻ = previous_fields[name]
         Ψⁿ = model_fields[name]
-        parent(Ψ⁻) .= parent(Ψⁿ)
+        @apply_regionally copy_ice_data!(Ψ⁻, Ψⁿ)
     end
 
     return nothing
@@ -152,7 +154,7 @@ function dynamic_time_step!(model::RKSeaIceModel, Δt)
     Gⁿ   = model.timestepper.Gⁿ
     ℵᵐⁱⁿ = minimum_ice_concentration(eltype(grid), model.advection)
 
-    launch!(arch, grid, :xy, _dynamic_step_tracers!, h, ℵ, hⁿ, ℵⁿ, hs, hsⁿ, tracers, Gⁿ, Δt, ℵᵐⁱⁿ)
+    @apply_regionally launch!(arch, grid, :xy, _dynamic_step_tracers!, h, ℵ, hⁿ, ℵⁿ, hs, hsⁿ, tracers, Gⁿ, Δt, ℵᵐⁱⁿ)
 
     return nothing
 end

@@ -10,16 +10,15 @@ function compute_tracer_tendencies!(model::SIM, advection, Δt)
     grid = model.grid
     arch = architecture(grid)
 
-    launch!(arch, grid, :xy,
-            _compute_dynamic_tracer_tendencies!,
-            model.timestepper.Gⁿ,
-            grid,
-            model.velocities,
-            advection,
-            model.ice_thickness,
-            model.ice_concentration,
-            model.snow_thickness,
-            model.tracers)
+    @apply_regionally launch!(arch, grid, :xy, _compute_dynamic_tracer_tendencies!,
+                              model.timestepper.Gⁿ,
+                              grid,
+                              model.velocities,
+                              advection,
+                              model.ice_thickness,
+                              model.ice_concentration,
+                              model.snow_thickness,
+                              model.tracers)
 
     return nothing
 end
