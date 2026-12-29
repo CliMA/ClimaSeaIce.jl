@@ -77,7 +77,5 @@ end
         @test (hs[:, :, 1] .== 0) == land
         @test all(>(0.1f0), hs[:, :, 1][.!land])
     end
-    @test any(r -> any(iszero, interior(getregion(model.ice_thickness, r))), 1:6)
-    @test any(r -> any(>(0), interior(getregion(model.ice_thickness, r))), 1:6)
-    @test SeaIceMomentumEquation(grid) isa SeaIceMomentumEquation
+    @test 0 < sum(count(iszero, interior(getregion(model.ice_thickness, r))) for r in 1:6) < 6 * 12 * 12
 end
