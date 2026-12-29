@@ -64,10 +64,10 @@ using ClimaSeaIce.SeaIceThermodynamics:
 relation = QuadraticLiquidusEnergyRelation(Float64)
 E = internal_energy(relation, -10.0, 5.0)
 recovered_temperature = temperature(relation, E, 5.0)
-phi = liquid_fraction(relation, E, 5.0)
-brine_S = brine_salinity(relation, E, 5.0)
+ϕ = liquid_fraction(relation, E, 5.0)
+Sₗ = brine_salinity(relation, E, 5.0)
 
-abs(recovered_temperature + 10) < 1e-12 && 0 <= phi <= 1 && isfinite(brine_S)
+abs(recovered_temperature + 10) < 1e-12 && 0 <= ϕ <= 1 && isfinite(Sₗ)
 ```
 
 ## Transport Closures
@@ -75,15 +75,15 @@ abs(recovered_temperature + 10) < 1e-12 && 0 <= phi <= 1 && isfinite(brine_S)
 On a stationary vertical grid the column solves
 
 ```math
-\partial_t E = \partial_z J^E + \partial_z I,
+\partial_t E = - \partial_z (J^E + I),
 \qquad
-\partial_t S = \partial_z J_S.
+\partial_t S = - \partial_z J^S,
 ```
 
-The energy flux closure is
+where every flux is upward-positive, the same convention as the external heat fluxes. The energy flux closure is
 
 ```math
-J^E = k \partial_z T + \kappa_E \partial_z E,
+J^E = - k \partial_z T - \kappa_E \partial_z E,
 ```
 
 represented by [`ConductiveTemperatureTransport`](@ref), whose `diffusivity` ``\kappa_E`` defaults to zero. Bulk-salinity transport is either disabled with
@@ -99,44 +99,45 @@ a one-sided conductive temperature boundary that is linearized implicitly into t
 energy system. At the bottom face this uses
 
 ```math
-F^E_{1/2} = G_{1/2} (T_1^{n+1} - T_b),
+J^E_{1/2} = G_{1/2} (T_b - T_1^{n+1}),
 \qquad
 G_{1/2} = \frac{2 k_1^n}{\Delta z_1^{n+1}},
 ```
 
 and the top face uses the corresponding
-``F^E_{N+1/2} = G_{N+1/2}(T_t - T_N^{n+1})``. This matches the BL99/Icepack
+``J^E_{N+1/2} = G_{N+1/2}(T_N^{n+1} - T_t)``. This matches the BL99/Icepack
 bottom-ocean-temperature conductance used by the validation replay.
-[`MeltingConstrainedFluxBalance`](@ref) imposes a top surface flux but caps the
-applied column energy at the complete-melt threshold of the top cell,
-returning the excess as a Stefan residual for surface melt.
+[`MeltingConstrainedFluxBalance`](@ref) solves the balance of a massless surface: conduction from the top cell,
+through any snow, balances the atmospheric flux linearized about the last surface temperature. A surface that reaches
+its melting point is held there, and the heat that conduction does not carry into the column melts snow, then ice.
+A [`FluxBoundary`](@ref) whose flux depends on temperature is linearized in the boundary cell's energy, using the
+`temperature_derivative` of a [`LinearizedSurfaceFlux`](@ref) or a centered difference otherwise.
 [`ExponentialShortwaveAbsorption`](@ref) adds a Beer-law shortwave flux ``I``
 with prescribed transmitted flux at the top face and an e-folding attenuation
-scale.
+scale; shortwave radiation travels downward, so ``I \le 0``.
 
 ## Semi-Implicit Step
 
-Conductive temperature transport is linearized using the thermodynamic
-derivatives:
+The temperature of each cell is linearized in its own energy about the current iterate ``E^*``,
 
 ```math
-\partial_z (k \partial_z T)
-\approx
-\partial_z \left[
-\left(k \frac{\partial T}{\partial E} + \kappa_E\right) \partial_z E^{n+1}
-+ k \frac{\partial T}{\partial S} \partial_z S^n
-\right].
+T_k \approx T_k^* + \left(\frac{\partial T}{\partial E}\right)_k \left(E_k - E_k^*\right),
+\qquad
+J^E_{k+1/2} = - k_{k+1/2} \frac{T_{k+1} - T_k}{\Delta z_{k+1/2}} - \kappa_E \frac{E_{k+1} - E_k}{\Delta z_{k+1/2}},
 ```
 
-This yields a backward-Euler tridiagonal system for ``E^{n+1}``. The scalar
-bulk-salinity diffusion step uses the same tridiagonal machinery when bulk
-salinity is prognostic. The CPU path uses an allocation-free Thomas sweep over
-the same coefficient fields; non-CPU architectures use the Oceananigans batched
-tridiagonal solver path.
+with face conductivities ``k_{k+1/2}`` from the harmonic mean of the adjacent layers. Each side of a face keeps its own
+``\partial T / \partial E``, so a steady linear temperature profile stays steady with varying salinity. This yields a
+backward-Euler tridiagonal system for ``E^{n+1}``, which is iterated with the conductivities, the linearized boundary
+fluxes, and the surface balance updated at every iterate, and relaxed, until the energy and surface residuals fall
+below the tolerances of the `nonlinear_solver` option of [`ColumnEnergyThermodynamics`](@ref). The solve throws an
+error when it does not converge. Columns thinner than the consolidation thickness take the basal-reservoir state, capped
+at the local melting temperature. Prognostic bulk salinity is stepped first, with the same tridiagonal machinery. Both
+systems are solved with the Oceananigans `BatchedTridiagonalSolver`.
 
 ### Moving Vertical Metric
 
-When the grid uses `MutableVerticalDiscretization`, the vertical coordinate is
+When the grid uses [`SeaIceVerticalDiscretization`](@ref), the vertical coordinate is
 treated in conservative moving-coordinate form. Let ``r`` be the reference
 coordinate and
 
@@ -153,7 +154,7 @@ implicitly and the metric motion explicitly. The implemented thermodynamic
 column holds ``\eta`` fixed over the scalar step and represents bottom-fixed
 top ablation or top-fixed basal growth by choosing the reference interval and
 ``\eta`` before updating ``\mathcal{J}``. In the code this metric is Oceananigans'
-``\sigma`` field on `MutableVerticalDiscretization`; the previous metric
+``\sigma`` metric of [`SeaIceVerticalDiscretization`](@ref); the previous metric
 ``\sigma^-`` and current metric ``\sigma^n`` define the face displacement used by
 the moving-face flux,
 
@@ -170,10 +171,10 @@ represented by the discretization is
 
 ```math
 \partial_t(\mathcal{J} E)
-= \partial_r(F^E + I) + \partial_r(\dot z_g E^{up}),
+= - \partial_r(F^E + I) + \partial_r(\dot z_g E^{up}),
 \qquad
 \partial_t(\mathcal{J} S)
-= \partial_r F^S + \partial_r(\dot z_g S^{up}),
+= - \partial_r F^S + \partial_r(\dot z_g S^{up}),
 ```
 
 where ``\dot z_g`` is the grid-face velocity and ``E^{up}`` and ``S^{up}``
@@ -188,8 +189,8 @@ finite-volume energy update used by the solver is therefore
 - \delta z_{g,k-1/2} E^{up}_{k-1/2}
 \right]
 + \Delta t \left[
-(F^E + I)_{k+1/2}^{n+1}
-- (F^E + I)_{k-1/2}^{n+1}
+(F^E + I)_{k-1/2}^{n+1}
+- (F^E + I)_{k+1/2}^{n+1}
 \right],
 ```
 
@@ -202,8 +203,8 @@ Thus, after division by the current physical layer thickness,
 E_k^{n+1}
 = \frac{\mathcal{J}^n}{\mathcal{J}^{n+1}} E_k^n
 + \frac{\Delta t}{\Delta z_k^{n+1}}
-\left[(F^E + I)_{k+1/2}^{n+1}
-- (F^E + I)_{k-1/2}^{n+1}\right]
+\left[(F^E + I)_{k-1/2}^{n+1}
+- (F^E + I)_{k+1/2}^{n+1}\right]
 + \frac{
 \delta z_{g,k+1/2} E^{up}_{k+1/2}
 - \delta z_{g,k-1/2} E^{up}_{k-1/2}}
@@ -226,8 +227,8 @@ a_{k,k+1}
        {\Delta z_k^{n+1}\,\Delta z_{k+1/2}^{n+1}},
 ```
 
-where ``D`` is the effective energy diffusivity from the linearized temperature
-transport. Prognostic bulk salinity uses the analogous conservative equation
+where ``D = k\,\partial T / \partial E + \kappa_E``, with the ``\partial T / \partial E`` of the cell whose energy the
+coefficient multiplies. Prognostic bulk salinity uses the analogous conservative equation
 
 ```math
 \mathcal{J}^{n+1} \Delta r_k S_k^{n+1}
@@ -236,7 +237,7 @@ transport. Prognostic bulk salinity uses the analogous conservative equation
 \delta z_{g,k+1/2} S^{up}_{k+1/2}
 - \delta z_{g,k-1/2} S^{up}_{k-1/2}
 \right]
-+ \Delta t \left[F^S_{k+1/2}^{n+1} - F^S_{k-1/2}^{n+1}\right].
++ \Delta t \left[F^S_{k-1/2}^{n+1} - F^S_{k+1/2}^{n+1}\right].
 ```
 
 Thus a no-flux moving-boundary step preserves uniform energy and salinity
@@ -262,7 +263,7 @@ using Oceananigans.Units
 using ClimaSeaIce
 using ClimaSeaIce.SeaIceThermodynamics: ConductiveTemperatureTransport, IceWaterThermalEquilibrium
 
-grid = RectilinearGrid(size = 8, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+grid = RectilinearGrid(size = 8, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
 
 thermodynamics = prescribed_salinity_enthalpy_thermodynamics(grid;
     energy_transport = ConductiveTemperatureTransport(conductivity = 2),
@@ -271,7 +272,7 @@ thermodynamics = prescribed_salinity_enthalpy_thermodynamics(grid;
 model = SeaIceModel(grid; ice_thermodynamics = thermodynamics, top_heat_flux = 20)
 
 set!(model, h = 1, ℵ = 1)
-set!(thermodynamics; temperature = -5)
+set!(thermodynamics; T = -5)
 
 for _ in 1:24
     time_step!(model, 1hour)
@@ -304,15 +305,18 @@ is
 \Delta h = \frac{\Delta t\,\delta J^E}{\rho_i L_0}.
 ```
 
-A [`MeltingConstrainedFluxBalance`](@ref) top boundary computes the surface residual by comparing the requested top
-flux to the flux required to bring the top cell to [`complete_melt_energy`](@ref). The applied energy flux warms the
-column and the residual, negative for melt, moves the surface interface. At a Dirichlet base the residual is the
-conductive flux into the base minus the ocean heat flux, and it moves the basal interface.
+At a [`MeltingConstrainedFluxBalance`](@ref) top the ice-melt flux of the surface balance removes the top layers one
+after the other, each at the enthalpy that melts it and warms its meltwater to the freezing point, as in Icepack. At a
+Dirichlet base the residual is the conductive flux into the base minus the ocean heat flux, and it moves the basal
+interface. The `sublimation` mass flux of `SeaIceModel` removes ice at the surface, and snow on a column is accumulated,
+melted by the surface balance, and turned into snow ice when it floods the freeboard. The concentration update splits
+the total volume change between thickness and concentration; the surface moves by the surface melt, sublimation, and
+flooding, and the base takes the rest of the thickness change.
 
 ## Validation
 
 The focused `column_energy` test group checks the thermodynamic relation, container interfaces, stationary and
-moving-grid energy budgets, salinity conservation, the melting-limited surface balance, the coupled Stefan update, and a
-manufactured pure-ice conductive mode. The manufactured case verifies second order spatial
+moving-grid energy budgets, remapping across several layers, salinity conservation, the surface balance with and without
+snow, the coupled Stefan and snow updates in `SeaIceModel`, and a manufactured pure-ice conductive mode. The manufactured case verifies second order spatial
 convergence of the finite-volume diffusion operator and first order temporal
 convergence of the backward-Euler step.

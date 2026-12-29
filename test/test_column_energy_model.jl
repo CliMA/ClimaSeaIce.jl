@@ -2,7 +2,7 @@ using ClimaSeaIce.SeaIceThermodynamics:
     BulkSalinityDiffusion,
     ColumnBasalHeatFlux,
     ColumnEnergyThermodynamics,
-    SeaIceColumnDiscretization,
+    SeaIceVerticalDiscretization,
     ConductiveTemperatureTransport,
     FixedDrainedIceSalinityProfile,
     FixedSalinityBrinePocketEnergyRelation,
@@ -11,7 +11,7 @@ using ClimaSeaIce.SeaIceThermodynamics:
     LinearizedSurfaceFlux,
     MeltingConstrainedFluxBalance,
     IceWaterThermalEquilibrium,
-    MaykutUntersteinerConductivity,
+    BrinePocketConductivity,
     NoShortwaveAbsorption,
     PrescribedBulkSalinity,
     PrescribedTemperature,
@@ -39,7 +39,7 @@ using Test
     for FT in (Float32, Float64), salinity in (0, 4),
         salinity_closure in (PrescribedBulkSalinity(FT(salinity)), PrognosticBulkSalinity()),
         initial_temperature in (-30, -10, -2), basal_reference in (-1.8, 0)
-        grid = RectilinearGrid(FT; size = 4, z = SeaIceColumnDiscretization((0, 1)),
+        grid = RectilinearGrid(FT; size = 4, z = SeaIceVerticalDiscretization((0, 1)),
                                topology = (Flat, Flat, Bounded))
         relation = FixedSalinityBrinePocketEnergyRelation(FT)
         basal_temperature = FT(basal_reference)
@@ -54,7 +54,7 @@ using Test
             top_heat_flux = FT(0), bottom_heat_flux = ColumnBasalHeatFlux(FT(0), FT(0), -frazil_cooling),
             timestepper = :ForwardEuler)
         set!(model; h = 0, ℵ = 0, hs = 0)
-        set!(ice; bulk_salinity = FT(salinity), temperature = FT(initial_temperature))
+        set!(ice; bulk_salinity = FT(salinity), T = FT(initial_temperature))
         Δt = FT(60)
         time_step!(model, Δt)
         volume = only(Array(interior(model.ice_thickness))) * only(Array(interior(model.ice_concentration)))
@@ -70,12 +70,12 @@ end
 @testset "Float32 snow and ice surface balance at a 90-minute step" begin
     function thin_snow_step(FT)
         grid = RectilinearGrid(FT; size = (1, 1, 8), x = (0, 1), y = (0, 1),
-                               z = SeaIceColumnDiscretization((0, 1)),
+                               z = SeaIceVerticalDiscretization((0, 1)),
                                topology = (Bounded, Bounded, Bounded))
         relation = FixedSalinityBrinePocketEnergyRelation(FT)
         ice = prescribed_salinity_enthalpy_thermodynamics(grid;
             relation, salinity_profile = FixedDrainedIceSalinityProfile(FT),
-            energy_transport = ConductiveTemperatureTransport(conductivity = MaykutUntersteinerConductivity(FT)),
+            energy_transport = ConductiveTemperatureTransport(conductivity = BrinePocketConductivity(FT)),
             heat_boundary_conditions = (top = MeltingConstrainedFluxBalance(),
                                         bottom = IceWaterThermalEquilibrium(salinity = 35.0)))
         snow = snow_slab_thermodynamics(grid)
@@ -85,7 +85,7 @@ end
                             top_heat_flux = LinearizedSurfaceFlux(0.0, -1.0, 25.0),
                             bottom_heat_flux = 0.0, timestepper = :ForwardEuler)
         set!(model; h = 0.05, ℵ = 1.0, hs = 0.01, u = 0.0, v = 0.0)
-        set!(ice; temperature = -1.0)
+        set!(ice; T = -1.0)
         time_step!(model, 5400.0)
         return (ice_temperature = first(interior(ice.auxiliary.surface_temperature)),
                 snow_temperature = first(interior(snow.top_surface_temperature)),
@@ -102,7 +102,7 @@ end
 
 @testset "Resolved ice and snow with a live atmospheric flux" begin
     grid = RectilinearGrid(Float64; size = (1, 1, 8), x = (0, 1), y = (0, 1),
-                           z = SeaIceColumnDiscretization((0, 1)),
+                           z = SeaIceVerticalDiscretization((0, 1)),
                            topology = (Bounded, Bounded, Bounded))
     relation = FixedSalinityBrinePocketEnergyRelation(Float64)
     ice = prescribed_salinity_enthalpy_thermodynamics(grid;
@@ -117,7 +117,7 @@ end
                         top_heat_flux = top_flux, bottom_heat_flux = 0.0,
                         timestepper = :ForwardEuler)
     set!(model; h = 1.3, ℵ = 1.0, hs = 0.01, u = 0.0, v = 0.0)
-    set!(ice; bulk_salinity = 0.0, temperature = -20.0)
+    set!(ice; bulk_salinity = 0.0, T = -20.0)
     set!(snow.top_surface_temperature, -20.0)
 
     for _ in 1:12
@@ -142,7 +142,7 @@ end
 
 @testset "Column energy thermodynamics in SeaIceModel" begin
     grid = RectilinearGrid(size = 4,
-                           z = SeaIceColumnDiscretization((0, 1)),
+                           z = SeaIceVerticalDiscretization((0, 1)),
                            topology = (Flat, Flat, Bounded))
 
     relation = QuadraticLiquidusEnergyRelation(Float64)
@@ -168,7 +168,7 @@ end
 end
 
 @testset "Surface ablation uses the enthalpy of the disappearing ice" begin
-    grid = RectilinearGrid(size = 8, z = SeaIceColumnDiscretization((0, 1)),
+    grid = RectilinearGrid(size = 8, z = SeaIceVerticalDiscretization((0, 1)),
                            topology = (Flat, Flat, Bounded))
     relation = FixedSalinityBrinePocketEnergyRelation(Float64)
     S, T₀, Δt, Qᵃ = 4.0, -5.0, 900.0, -100.0
@@ -181,7 +181,7 @@ end
                         ice_consolidation_thickness = 0.05,
                         top_heat_flux = Qᵃ, bottom_heat_flux = 0.0)
     set!(model; h = 1.5, ℵ = 1.0)
-    set!(thermodynamics; temperature = T₀)
+    set!(thermodynamics; T = T₀)
 
     V⁰ = first(interior(model.ice_thickness)) * first(interior(model.ice_concentration))
     E⁰ = internal_energy(relation, T₀, S)
@@ -208,7 +208,7 @@ end
 @testset "Basal heat and frazil use grid-cell area" begin
     # One quarter of the cell has ice. The interface supplies 40 W/m² of ice,
     # hence only 10 W/m² of grid cell. Frazil is already per grid-cell area.
-    grid = RectilinearGrid(size = 4, z = SeaIceColumnDiscretization((0, 1)),
+    grid = RectilinearGrid(size = 4, z = SeaIceVerticalDiscretization((0, 1)),
                            topology = (Flat, Flat, Bounded))
     relation = FixedSalinityBrinePocketEnergyRelation(Float64)
     ice = prescribed_salinity_enthalpy_thermodynamics(grid;
@@ -220,7 +220,7 @@ end
                         phase_transitions = relation.phase_transitions,
                         top_heat_flux = 0.0, bottom_heat_flux = basal)
     set!(model; h = 1.0, ℵ = 0.25)
-    set!(ice; temperature = -5.0)
+    set!(ice; T = -5.0)
 
     Δt = 60.0
     volume_before = model.ice_thickness[1, 1, 1] * model.ice_concentration[1, 1, 1]
@@ -233,7 +233,7 @@ end
 end
 
 @testset "set! syncs the column grid metric" begin
-    grid = RectilinearGrid(size = 8, z = SeaIceColumnDiscretization((0, 2)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = 8, z = SeaIceVerticalDiscretization((0, 2)), topology = (Flat, Flat, Bounded))
     thermodynamics = prescribed_salinity_enthalpy_thermodynamics(grid;
         salinity_profile = 0.0,
         energy_transport = ConductiveTemperatureTransport(conductivity = 2.0),
@@ -272,7 +272,7 @@ end
     end
 
     grid = RectilinearGrid(Float64; size = (1, 1, 8), x = (0, 1), y = (0, 1),
-                           z = SeaIceColumnDiscretization((0, 1)),
+                           z = SeaIceVerticalDiscretization((0, 1)),
                            topology = (Bounded, Bounded, Bounded))
     relation = FixedSalinityBrinePocketEnergyRelation(Float64)
     ice = prescribed_salinity_enthalpy_thermodynamics(grid; relation, salinity_profile = 4,
@@ -284,7 +284,7 @@ end
     model = SeaIceModel(grid; ice_thermodynamics = ice, snow_thermodynamics = snow,
                         top_heat_flux = atmosphere, bottom_heat_flux = 0)
     set!(model; h, hs, ℵ = 1)
-    set!(ice; temperature = Ttop)
+    set!(ice; T = Ttop)
     surface = (thickness = model.snow_thickness, density = model.snow_density,
                conductivity = 0.31, latent_heat = relation.phase_transitions.reference_latent_heat,
                itd_shape = nothing, temperature = snow.top_surface_temperature)
@@ -304,13 +304,13 @@ end
 end
 
 @testset "Column with a prescribed top temperature builds without top_heat_flux" begin
-    grid = RectilinearGrid(size = 4, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = 4, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
     thermodynamics = prescribed_salinity_enthalpy_thermodynamics(grid;
         heat_boundary_conditions = (top = PrescribedTemperature(-10.0), bottom = IceWaterThermalEquilibrium(salinity = 0)))
     model = SeaIceModel(grid; ice_thermodynamics = thermodynamics)
 
     set!(model, h = 0.5, ℵ = 1)
-    set!(thermodynamics; bulk_salinity = 0.0, temperature = -5.0)
+    set!(thermodynamics; bulk_salinity = 0.0, T = -5.0)
     time_step!(model, 600)
 
     @test model.external_heat_fluxes.top == 0
@@ -323,7 +323,7 @@ end
                        ice_conductivity = 2.0, ℵ⁰ = 1.0, bottom_heat_flux = 0.0, snow_conductivity = 0.31)
         Nz = 8
         grid = RectilinearGrid(Float64; size = (1, 1, Nz), x = (0, 1), y = (0, 1),
-                               z = SeaIceColumnDiscretization((0, 1)),
+                               z = SeaIceVerticalDiscretization((0, 1)),
                                topology = (Bounded, Bounded, Bounded))
         relation = FixedSalinityBrinePocketEnergyRelation(Float64)
         ice = prescribed_salinity_enthalpy_thermodynamics(grid; relation,
@@ -337,7 +337,7 @@ end
                             top_heat_flux = Qatm, bottom_heat_flux,
                             timestepper = :ForwardEuler, snowfall)
         set!(model; h = h⁰, ℵ = ℵ⁰, hs = hs⁰, u = 0.0, v = 0.0)
-        set!(ice; bulk_salinity = 4.0, temperature = initial_temperature)
+        set!(ice; bulk_salinity = 4.0, T = initial_temperature)
         E⁰ = sum(interior(ice.fields.internal_energy)) * h⁰ / Nz
         time_step!(model, Δt)
         h = first(interior(model.ice_thickness))
@@ -416,7 +416,7 @@ end
 end
 
 @testset "One-cell snow melt has an analytical heat and mass budget" begin
-    grid = RectilinearGrid(size = 1, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = 1, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
     relation = FixedSalinityBrinePocketEnergyRelation(Float64)
     ice = prescribed_salinity_enthalpy_thermodynamics(grid; relation, salinity_profile = 0,
         energy_transport = ConductiveTemperatureTransport(conductivity = 5),
@@ -425,7 +425,7 @@ end
     model = SeaIceModel(grid; ice_thermodynamics = ice, snow_thermodynamics = snow,
                         top_heat_flux = -100, bottom_heat_flux = 0, phase_transitions = relation.phase_transitions)
     set!(model; h = 1, ℵ = 1, hs = 0.01)
-    set!(ice; temperature = -8.2)
+    set!(ice; T = -8.2)
     Δt = 600
     ρc = relation.phase_transitions.density * relation.phase_transitions.heat_capacity
     C = 10
@@ -443,7 +443,7 @@ end
     @test isapprox(ρc * (T + 8.2) + 330 * relation.phase_transitions.reference_latent_heat * (0.01 - hs), 100Δt; atol = 1e-7)
 
     set!(model; h = 0.04, ℵ = 0.5, hs = 0.01)
-    set!(ice; temperature = 0)
+    set!(ice; T = 0)
     time_step!(model, Δt)
     @test isapprox(first(interior(model.ice_thickness)) * first(interior(model.ice_concentration)), 0.02; atol = 1e-12)
     @test isapprox(first(interior(model.snow_thickness)), 0.01 - 100Δt / (330 * relation.phase_transitions.reference_latent_heat); atol = 1e-12)
@@ -458,19 +458,19 @@ end
     h, hs, Sₒ, Δt = 0.050359075912101384, 0.0035281146699675274, 34.157656051293074, 5400
 
     grid = RectilinearGrid(Float64; size = (1, 1, 8), x = (0, 1), y = (0, 1),
-                           z = SeaIceColumnDiscretization((0, 1)),
+                           z = SeaIceVerticalDiscretization((0, 1)),
                            topology = (Bounded, Bounded, Bounded))
     relation = FixedSalinityBrinePocketEnergyRelation(Float64)
     ice = prescribed_salinity_enthalpy_thermodynamics(grid; relation,
         salinity_profile = FixedDrainedIceSalinityProfile(Float64),
-        energy_transport = ConductiveTemperatureTransport(conductivity = MaykutUntersteinerConductivity(Float64)),
+        energy_transport = ConductiveTemperatureTransport(conductivity = BrinePocketConductivity(Float64)),
         heat_boundary_conditions = (top = MeltingConstrainedFluxBalance(), bottom = IceWaterThermalEquilibrium(Sₒ)))
     snow = snow_slab_thermodynamics(grid)
     atmosphere = LinearizedSurfaceFlux(-60.93563649479057, -0.01198902224905396, 40.5078141969176)
     model = SeaIceModel(grid; ice_thermodynamics = ice, snow_thermodynamics = snow,
                         top_heat_flux = atmosphere, bottom_heat_flux = 0)
     set!(model; h, hs, ℵ = 1)
-    set!(ice; internal_energy = reshape(E⁰, 1, 1, 8))
+    set!(ice; E = reshape(E⁰, 1, 1, 8))
     surface = (thickness = model.snow_thickness, density = model.snow_density,
                conductivity = 0.31, latent_heat = relation.phase_transitions.reference_latent_heat,
                itd_shape = nothing, temperature = snow.top_surface_temperature)
@@ -480,7 +480,7 @@ end
 
     E = vec(interior(ice.fields.internal_energy))
     T = vec(interior(ice.fields.temperature))
-    zᵇ = -(900h + 330hs) / relation.phase_transitions.liquid_density
+    zᵇ = -(900h + 330hs) / relation.phase_transitions.ocean_density # the ice floats in seawater
     Tᵇ = melting_temperature(relation.phase_transitions.liquidus, Sₒ, zᵇ)
     Δz = h / 8
     Qᵇ = 2 * first(interior(ice.auxiliary.thermal_conductivity)) / Δz * (first(T) - Tᵇ)
@@ -492,7 +492,7 @@ end
 
 @testset "Unconsolidated snow and ice share the basal-temperature reservoir" begin
     for initial_temperature in (-30.0, -10.0, -2.0)
-        grid = RectilinearGrid(size = 8, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+        grid = RectilinearGrid(size = 8, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
         relation = FixedSalinityBrinePocketEnergyRelation(Float64)
         Tb = -relation.phase_transitions.liquidus.salinity_slope * 34
         ice = prescribed_salinity_enthalpy_thermodynamics(grid; relation, salinity_profile = 0,
@@ -502,7 +502,7 @@ end
                             phase_transitions = relation.phase_transitions, sea_ice_density = 917,
                             top_heat_flux = -200, bottom_heat_flux = 0, timestepper = :ForwardEuler)
         set!(model; h = 0.04, ℵ = 1, hs = 0.005)
-        set!(ice; temperature = initial_temperature)
+        set!(ice; T = initial_temperature)
         Δt = 60
         Qsnow = 200 + 0.31 * Tb / 0.005
         time_step!(model, Δt)
@@ -516,11 +516,86 @@ end
 end
 
 @testset "Column ice with slab snow is validated when the model is built" begin
-    grid = RectilinearGrid(size = 8, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = 8, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
     ice(top) = prescribed_salinity_enthalpy_thermodynamics(grid; salinity_profile = 0,
         energy_transport = ConductiveTemperatureTransport(conductivity = 2),
         heat_boundary_conditions = (top, bottom = PrescribedTemperature(-1.8)))
     snow = snow_slab_thermodynamics(grid)
     @test SeaIceModel(grid; ice_thermodynamics = ice(MeltingConstrainedFluxBalance()), snow_thermodynamics = snow) isa SeaIceModel
     @test_throws ArgumentError SeaIceModel(grid; ice_thermodynamics = ice(PrescribedTemperature(-5)), snow_thermodynamics = snow)
+end
+
+@testset "Column surface melt reports its mass flux" begin
+    grid = RectilinearGrid(size = 4, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    thermodynamics = prescribed_salinity_enthalpy_thermodynamics(grid;
+        salinity_profile = 3.0,
+        energy_transport = ConductiveTemperatureTransport(conductivity = 0.0),
+        heat_boundary_conditions = (top = MeltingConstrainedFluxBalance(), bottom = FluxBoundary()))
+
+    ρᵢ = 900.0
+    Δt = 3600.0
+    model = SeaIceModel(grid; ice_thermodynamics = thermodynamics, sea_ice_density = ρᵢ, top_heat_flux = -1000, bottom_heat_flux = 0)
+    set!(model, h = 1, ℵ = 1)
+    set!(thermodynamics; bulk_salinity = 3.0, T = -0.2)
+
+    for _ in 1:11
+        time_step!(model, Δt)
+    end
+
+    initial_volume = first(interior(model.ice_thickness)) * first(interior(model.ice_concentration))
+    time_step!(model, Δt)
+    final_volume = first(interior(model.ice_thickness)) * first(interior(model.ice_concentration))
+
+    @test final_volume < initial_volume
+    @test first(interior(model.mass_fluxes.thermodynamics.ice)) ≈ ρᵢ * (final_volume - initial_volume) / Δt
+    @test column_height(1, 1, grid) ≈ first(interior(model.ice_thickness))
+end
+
+@testset "Column sublimation removes ice at the surface and exchanges no mass with the ocean" begin
+    grid = RectilinearGrid(size = 4, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    thermodynamics = prescribed_salinity_enthalpy_thermodynamics(grid;
+        energy_transport = ConductiveTemperatureTransport(conductivity = 0.0),
+        heat_boundary_conditions = insulating_boundaries())
+
+    ρᵢ = 900.0
+    Jᵛ = 1e-4
+    ℵ₀ = 0.8
+    Δt = 3600.0
+    model = SeaIceModel(grid; ice_thermodynamics = thermodynamics, sea_ice_density = ρᵢ, sublimation = Jᵛ,
+                        top_heat_flux = 0, bottom_heat_flux = 0)
+    set!(model, h = 1, ℵ = ℵ₀)
+    set!(thermodynamics; bulk_salinity = 0.0, T = -5.0)
+
+    time_step!(model, Δt)
+
+    h = first(interior(model.ice_thickness))
+    ℵ = first(interior(model.ice_concentration))
+    ice_mass_flux = first(interior(model.mass_fluxes.thermodynamics.ice))
+    sublimation_mass_flux = first(interior(model.mass_fluxes.sublimation))
+
+    @test h * ℵ ≈ ℵ₀ - Δt * ℵ₀ * Jᵛ / ρᵢ
+    @test sublimation_mass_flux ≈ ℵ₀ * Jᵛ
+    @test abs(ice_mass_flux + sublimation_mass_flux) < 1e-12
+    @test grid.z.zᵗⁿ[1, 1, 1] ≈ - Δt * Jᵛ / ρᵢ
+    @test column_height(1, 1, grid) ≈ h
+end
+
+@testset "set! syncs the column grid and evaluates profiles at the normalized height" begin
+    grid = RectilinearGrid(size = 8, z = SeaIceVerticalDiscretization((0, 2)), topology = (Flat, Flat, Bounded))
+    thermodynamics = prescribed_salinity_enthalpy_thermodynamics(grid;
+        salinity_profile = 0.0,
+        energy_transport = ConductiveTemperatureTransport(conductivity = 2.0),
+        heat_boundary_conditions = (top = MeltingConstrainedFluxBalance(), bottom = IceWaterThermalEquilibrium(salinity = 0)))
+    model = SeaIceModel(grid; ice_thermodynamics = thermodynamics)
+
+    profile(ζ) = -10 + 5ζ
+    set!(thermodynamics; T = profile)
+    resting_temperature = column_values(thermodynamics.fields.temperature)
+
+    set!(model, h = 0.3, ℵ = 1)
+    set!(thermodynamics; T = profile)
+
+    @test isapprox(column_height(1, 1, grid), 0.3; rtol = 1e-12)
+    @test column_values(thermodynamics.fields.temperature) ≈ resting_temperature
+    @test resting_temperature ≈ [profile((k - 1/2) / 8) for k in 1:8]
 end

@@ -37,9 +37,9 @@ const SSIT = SlabThermodynamics
                              kw...)
 
 Construct a `SlabThermodynamics` with default parameters appropriate for snow:
-conductivity = 0.31 W/(m K). Bulk density and all phase-transition parameters
-live on `SeaIceModel` (as `snow_density` and `phase_transitions` respectively).
-`itd_shape` scales conduction across a sub-grid thickness distribution.
+conductivity = 0.31 W/(m K), conducting through the sub-grid thickness distribution `itd_shape` of the snow.
+Bulk density and all phase-transition parameters live on `SeaIceModel` (as `snow_density` and `phase_transitions`
+respectively).
 """
 function snow_slab_thermodynamics(grid;
                                   conductivity = 0.31, # W/(m K)

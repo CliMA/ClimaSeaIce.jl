@@ -30,6 +30,7 @@ function column_snow_coupling(model, th, snow::SlabThermodynamics)
             itd_shape = snow.internal_heat_flux.itd_shape, temperature = snow.top_surface_temperature)
 end
 
+# Column ice, with or without slab snow on top.
 function thermodynamic_time_step!(model, th::ColumnEnergyThermodynamics, snow::Union{Nothing, SlabThermodynamics}, Δt)
     apply_column_thermodynamics_this_stage(model.timestepper, model.clock) || return nothing
     snow = column_snow_coupling(model, th, snow)
@@ -43,6 +44,7 @@ end
 function thermodynamic_time_step!(model, ice_thermodynamics::SlabThermodynamics, ::Nothing, Δt)
     grid = model.grid
     arch = architecture(grid)
+    Δt = kernel_time_step(arch, grid, Δt)
 
     launch!(arch, grid, :xy,
             _ice_thermodynamic_time_step!,
@@ -56,6 +58,7 @@ function thermodynamic_time_step!(model, ice_thermodynamics::SlabThermodynamics,
             model.sea_ice_density,
             model.external_heat_fluxes.top,
             model.external_heat_fluxes.bottom,
+            model.sublimation,
             model.mass_fluxes,
             fields(model))
 
@@ -69,6 +72,7 @@ function thermodynamic_time_step!(model,
                                   Δt)
     grid = model.grid
     arch = architecture(grid)
+    Δt = kernel_time_step(arch, grid, Δt)
 
     launch!(arch, grid, :xy,
             _layered_thermodynamic_time_step!,
@@ -86,6 +90,7 @@ function thermodynamic_time_step!(model,
             model.external_heat_fluxes.bottom,
             model.snow_thickness,
             model.snowfall,
+            model.sublimation,
             model.mass_fluxes,
             fields(model))
 
@@ -116,6 +121,7 @@ end
                                                sea_ice_density,
                                                top_external_heat_flux,
                                                bottom_external_heat_flux,
+                                               sublimation,
                                                mass_fluxes,
                                                model_fields)
 
@@ -136,17 +142,20 @@ end
                                   bottom_external_heat_flux,
                                   clock, model_fields)
 
+    @inbounds ρi = sea_ice_density[i, j, 1]
+    @inbounds Jᵛ = sublimation[i, j, 1] # per-ice
+    ∂t_𝓋 -= ℵⁿ * Jᵛ / ρi
+
     hⁿ⁺¹, ℵⁿ⁺¹ = ice_volume_update(ice_thermodynamics.concentration_evolution, ∂t_𝓋, hⁿ, ℵⁿ, hᶜ, Δt)
 
     @inbounds begin
-        ρi = sea_ice_density[i, j, 1]
-        
         ice_concentration[i, j, 1] = ℵⁿ⁺¹
         ice_thickness[i, j, 1]     = hⁿ⁺¹
 
         mass_fluxes.thermodynamics.ice[i, j, 1]  = ρi * (hⁿ⁺¹ * ℵⁿ⁺¹ - hⁿ * ℵⁿ) / Δt
         mass_fluxes.thermodynamics.snow[i, j, 1] = 0
         mass_fluxes.intercepted_snowfall[i, j, 1] = 0
+        mass_fluxes.sublimation[i, j, 1] = Jᵛ * ℵⁿ
     end
 end
 
@@ -176,6 +185,7 @@ end
                                                    bottom_external_heat_flux,
                                                    snow_thickness,
                                                    snowfall,
+                                                   sublimation,
                                                    mass_fluxes,
                                                    model_fields)
 
@@ -200,10 +210,8 @@ end
     Tm = melting_temperature(liquidus, Si)
 
     # Snow surface solve using the combined snow+ice conductive flux with a
-    # resistors in series formulation: F = (Tb - Tu) / (hs/ks + hi/ki).
-    ks = snow_thermodynamics.internal_heat_flux.conductivity
-    ki = ice_thermodynamics.internal_heat_flux.conductivity
-    combined_flux = IceSnowConductiveFlux(ks, ki, ice_thermodynamics.internal_heat_flux.itd_shape)
+    # resistors in series formulation: F = (Tb - Tu) / (Rs + Ri).
+    combined_flux = IceSnowConductiveFlux(snow_thermodynamics.internal_heat_flux, ice_thermodynamics.internal_heat_flux)
 
     # Column internal heat flux
     Qic = internal_flux_function(combined_flux, phase_transitions, bottom_bc)
@@ -248,6 +256,11 @@ end
     @inbounds ρs = snow_density[i, j, 1]
     ℒs = phase_transitions.reference_latent_heat
 
+    # Sublimation takes the snow first and the rest from the ice; deposition adds snow
+    @inbounds Jᵛ = sublimation[i, j, 1]        # per-ice
+    snow_sublimation = min(Jᵛ, ρs * hsⁿ / Δt) # per-ice
+    hsⁿ = hsⁿ - Δt * snow_sublimation / ρs
+
     snow_energy_capacity = ρs * ℒs * hsⁿ / Δt    # per-ice
     Qs  = min(melt_energy, snow_energy_capacity) # per-ice
     Gs⁻ = Qs / (ρs * ℒs)                         # per-ice, drives Δhs
@@ -257,7 +270,7 @@ end
     # concentration rule is also linear in ∂t_V, so the fixed point
     #   ∂t_V = α + β·ℵⁿ⁺¹,    α = (Qui − Qbi) / (ρᵢℒ),  β = Qs/(ρᵢℒ)
     #   ℵⁿ⁺¹ = ℵⁿ + K·∂t_V,   K = Δt · C,
-    #   C = ℵⁿ/(2hⁿ) (melt)  or  (1−ℵⁿ)/hᶜ (freeze)
+    #   C = 1/(2hⁿ) (melt)  or  (1−ℵⁿ)/hᶜ (freeze)
     # has the explicit solution  ℵⁿ⁺¹ = (ℵⁿ + K·α) / (1 − K·β).
     # Solve both branches and pick the one with sign(∂t_𝓋(ℵⁿ⁺¹)) consistent
     # with its branch assumption.
@@ -265,10 +278,12 @@ end
     ρiℒ = ρi * ℒs
     Qbi = getflux(bottom_external_heat_flux, i, j, grid, Tus, clock, model_fields)
 
-    α = (Qui - Qbi) / ρiℒ  # ice-content-per-area rate (∂t_𝓋, m/s)
+    ice_sublimation = ℵⁿ * (Jᵛ - snow_sublimation) / ρi # per-cell ice volume rate (m/s)
+
+    α = (Qui - Qbi) / ρiℒ - ice_sublimation # ice-content-per-area rate (∂t_𝓋, m/s)
     β = Qs / ρiℒ           # coefficient on ℵⁿ⁺¹
 
-    Cᵐ = ifelse(hiⁿ > zero(hiⁿ), ℵⁿ / (2 * hiⁿ), zero(hiⁿ))
+    Cᵐ = ifelse(hiⁿ > zero(hiⁿ), 1 / (2 * hiⁿ), zero(hiⁿ))
     Cᶠ = ifelse(hᶜ  > zero(hᶜ),  (1 - ℵⁿ) / hᶜ,  zero(hᶜ))
     Kᵐ = Δt * Cᵐ
     Kᶠ = Δt * Cᶠ
@@ -292,7 +307,7 @@ end
                                     sea_ice_density,
                                     Tsi,
                                     Quiᵉᶠᶠ, Qbi,
-                                    clock, model_fields)
+                                    clock, model_fields) - ice_sublimation
 
     hiⁿ⁺¹, ℵⁿ⁺¹ = ice_volume_update(ice_thermodynamics.concentration_evolution, ∂t_𝓋, hiⁿ, ℵⁿ, hᶜ, Δt)
 
@@ -305,7 +320,7 @@ end
     hs⁺ = max(zero(hs⁺), hs⁺)
 
     # Snow-ice formation (flooding when freeboard is negative).
-    hiⁿ⁺¹, hs⁺ = snow_ice_formation(hiⁿ⁺¹, hs⁺, ρi, ρs, phase_transitions.liquid_density)
+    hiⁿ⁺¹, hs⁺ = snow_ice_formation(hiⁿ⁺¹, hs⁺, ρi, ρs, phase_transitions.ocean_density)
 
     # Reset snow when no ice
     hs⁺ = ifelse(ℵⁿ⁺¹ ≤ 0, zero(hs⁺), hs⁺)
@@ -321,6 +336,7 @@ end
         mass_fluxes.thermodynamics.ice[i, j, 1]  = ρi * (hiⁿ⁺¹ * ℵⁿ⁺¹ - Viⁿ) / Δt
         mass_fluxes.thermodynamics.snow[i, j, 1] = ρs * (hs⁺ * ℵⁿ⁺¹ - Vsⁿ) / Δt - Psᵃᵇˢ
         mass_fluxes.intercepted_snowfall[i, j, 1] = Psᵃᵇˢ
+        mass_fluxes.sublimation[i, j, 1] = Jᵛ * ℵⁿ
     end
 end
 
@@ -387,7 +403,7 @@ end
     melting  = (∂t_𝓋 < 0) # Melting
 
     ∂t_ℵᶠ = (1 - ℵⁿ) /  hᶜ * ∂t_𝓋 * freezing
-    ∂t_ℵᵐ =      ℵⁿ  / 2hⁿ * ∂t_𝓋 * melting
+    ∂t_ℵᵐ =        1 / 2hⁿ * ∂t_𝓋 * melting
 
     # Update concentration accordingly
     ℵ⁺ = ℵⁿ + Δt * (∂t_ℵᶠ + ∂t_ℵᵐ)

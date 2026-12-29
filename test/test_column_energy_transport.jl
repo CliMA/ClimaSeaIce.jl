@@ -1,6 +1,6 @@
 using ClimaSeaIce.SeaIceThermodynamics:
     ColumnEnergyThermodynamics,
-    SeaIceColumnDiscretization,
+    SeaIceVerticalDiscretization,
     ConductiveTemperatureTransport,
     FluxBoundary,
     NoSalinityTransport,
@@ -18,16 +18,23 @@ using Oceananigans.Fields: interior, set!
 using Oceananigans.Operators: Azᶜᶜᶜ, Δyᶜᶠᶜ
 using Test
 
+# The column `set!` evaluates functions at the normalized height, so horizontally varying states go in as fields.
+function column_state(grid, f)
+    c = CenterField(grid)
+    set!(c, f)
+    return c
+end
+
 @testset "Insulated columns conserve heat across the tripolar fold" begin
     for FT in (Float32, Float64), salinity_closure in (PrescribedBulkSalinity(4), PrognosticBulkSalinity())
         grid = TripolarGrid(CPU(), FT; size = (8, 8, 2), halo = (2, 2, 2),
-            z = SeaIceColumnDiscretization((0, 1)), fold_topology = Oceananigans.Grids.RightFaceFolded)
+            z = SeaIceVerticalDiscretization((0, 1)), fold_topology = Oceananigans.Grids.FaceFolded)
         ice = ColumnEnergyThermodynamics(grid; salinity_closure,
             energy_transport = ConductiveTemperatureTransport(conductivity = 2),
             heat_boundary_conditions = insulating_boundaries())
         model = SeaIceModel(grid; ice_thermodynamics = ice, timestepper = :ForwardEuler)
         set!(model; h = 1, ℵ = 1)
-        set!(ice; bulk_salinity = 4, temperature = (longitude, latitude, z) -> -5 + z)
+        set!(ice; bulk_salinity = 4, T = column_state(grid, (longitude, latitude, z) -> -5 + z))
         E = ice.fields.internal_energy
         initial_energy = Array(interior(E))
         Nx, Ny, Nz = size(grid)
@@ -44,7 +51,7 @@ end
 @testset "Column properties follow conservative ice-volume remapping" begin
     N = 16
     grid = RectilinearGrid(Float64; size = (N, N, 3), x = (0, 1), y = (0, 1),
-                           z = SeaIceColumnDiscretization((0, 1)),
+                           z = SeaIceVerticalDiscretization((0, 1)),
                            topology = (Periodic, Periodic, Bounded), halo = (4, 4, 4))
     thermodynamics = evolving_salinity_mushy_thermodynamics(grid;
         energy_transport = ConductiveTemperatureTransport(conductivity = 0.0),
@@ -56,8 +63,8 @@ end
     anomaly(x, y) = exp(-((x - 0.35)^2 + (y - 0.45)^2) / 0.1^2)
     set!(model; h = 1.0, ℵ = (x, y) -> 0.5anomaly(x, y),
          u = (x, y) -> 0.2, v = (x, y) -> 0.1)
-    set!(thermodynamics; bulk_salinity = (x, y, z) -> 4 + anomaly(x, y),
-         temperature = (x, y, z) -> -5 - anomaly(x, y))
+    set!(thermodynamics; bulk_salinity = column_state(grid, (x, y, z) -> 4 + anomaly(x, y)),
+         T = column_state(grid, (x, y, z) -> -5 - anomaly(x, y)))
 
     E⁰ = Array(interior(thermodynamics.fields.internal_energy))
     V⁰ = Array(interior(model.ice_thickness)) .* Array(interior(model.ice_concentration))
@@ -81,13 +88,13 @@ end
 
 @testset "Two-column transport carries energy and salt with ice volume" begin
     grid = RectilinearGrid(size = (2, 2, 2), x = (0, 2), y = (0, 2),
-                           z = SeaIceColumnDiscretization((0, 1)),
+                           z = SeaIceVerticalDiscretization((0, 1)),
                            topology = (Bounded, Bounded, Bounded), halo = (2, 2, 2))
     ice = evolving_salinity_mushy_thermodynamics(grid)
     model = SeaIceModel(grid; ice_thermodynamics = ice, advection = IncrementalRemapping(), timestepper = :ForwardEuler)
     set!(model; h = 1, ℵ = 1)
-    set!(ice; internal_energy = (x, y, z) -> ifelse(x < 1, -1e7, -2e7),
-              bulk_salinity = (x, y, z) -> ifelse(x < 1, 4, 0))
+    set!(ice; E = column_state(grid, (x, y, z) -> ifelse(x < 1, -1e7, -2e7)),
+              bulk_salinity = column_state(grid, (x, y, z) -> ifelse(x < 1, 4, 0)))
     transports = model.advection.transports
     set!(transports.x.𝓋, (x, y) -> ifelse(x == 1, 0.25, 0))
     set!(model.timestepper.Gⁿ.h, (x, y) -> ifelse(x < 1, -0.25, 0.25))
@@ -108,7 +115,7 @@ end
     # Thin ice facing thick ice across the fold: the state that took one column of a global run below absolute zero.
     function remap_facing_columns(direction; steps = 6, Δt = 5400.0)
         grid = TripolarGrid(CPU(), Float64; size = (8, 8, 8), halo = (3, 3, 3),
-                            z = SeaIceColumnDiscretization((0, 1)), fold_topology = Oceananigans.Grids.RightFaceFolded)
+                            z = SeaIceVerticalDiscretization((0, 1)), fold_topology = Oceananigans.Grids.FaceFolded)
         ice = ColumnEnergyThermodynamics(grid; salinity_closure = PrescribedBulkSalinity(4),
                                          energy_transport = ConductiveTemperatureTransport(conductivity = 2),
                                          heat_boundary_conditions = insulating_boundaries())
@@ -124,7 +131,7 @@ end
         interior(ℵ) .= 0
         h[donor, Ny, 1], ℵ[donor, Ny, 1] = 1.46, 0.626
         h[receiver, Ny, 1], ℵ[receiver, Ny, 1] = 1.37, 0.0118
-        set!(ice; bulk_salinity = 4, temperature = (λ, φ, z) -> -1)
+        set!(ice; bulk_salinity = 4, T = -1)
         for k in 1:Nz
             T[receiver, Ny, k] = -3
         end

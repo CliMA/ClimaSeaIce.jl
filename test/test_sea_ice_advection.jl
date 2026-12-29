@@ -33,7 +33,7 @@ end
     @test model.velocities.u.boundary_conditions.north.condition == -1
     @test model.velocities.v.boundary_conditions.north.condition == -1
 
-    grid  = TripolarGrid(size = (10, 10, 1), fold_topology = Oceananigans.Grids.RightFaceFolded)
+    grid  = TripolarGrid(size = (10, 10, 1), fold_topology = Oceananigans.Grids.FaceFolded)
     model = SeaIceModel(grid)
 
     @test model.velocities.u.boundary_conditions.north.condition == -1
@@ -325,7 +325,7 @@ end
 end
 
 @testset "Remapping fluxes close through a tripolar fold" begin
-    for fold_topology in (Oceananigans.Grids.RightFaceFolded, Oceananigans.Grids.RightCenterFolded)
+    for fold_topology in (Oceananigans.Grids.FaceFolded, Oceananigans.Grids.CenterFolded)
         Nx, Ny = 16, 16
         grid = TripolarGrid(CPU(), Float64; size = (Nx, Ny, 1), halo = (4, 4, 1), z = (-1, 0), fold_topology)
         model = SeaIceModel(grid; ice_thermodynamics = nothing, snow_thermodynamics = nothing,
@@ -344,7 +344,7 @@ end
         ClimaSeaIce.compute_tendencies!(model, 600.0)
 
         # Row Ny of a center fold holds each cell twice, so only its left half counts.
-        counted(i, j) = fold_topology === Oceananigans.Grids.RightCenterFolded && j == Ny && i > Nx ÷ 2 ? 0 : 1
+        counted(i, j) = fold_topology === Oceananigans.Grids.CenterFolded && j == Ny && i > Nx ÷ 2 ? 0 : 1
         G(i, j) = counted(i, j) * Azᶜᶜᶜ(i, j, 1, grid) * model.timestepper.Gⁿ.h[i, j, 1]
         net = sum(G(i, j) for i in 1:Nx, j in 1:Ny)
         gross = sum(abs(G(i, j)) for i in 1:Nx, j in 1:Ny)

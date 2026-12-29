@@ -1,36 +1,79 @@
 #####
-##### Boundary contributions to the column energy solve. External heat fluxes are upward-positive: a direct flux enters
-##### the top cell as -Qᵘ and the bottom cell as +Qᵇ. Dirichlet boundaries add an implicit conductance and a conductive flux.
+##### Boundary contributions to the column energy solve at the boundary face kᶠ (1 at the base, Nz + 1 at the top) of
+##### cell k. Every flux is upward-positive, like `getflux`, so the energy of cell k changes at the rate
+##### (Fₖ - Fₖ₊₁) / Δzₖ. Each boundary flux is linearized in the energy of its cell: `column_boundary_energy_flux`
+##### returns the explicit part and `column_boundary_energy_factor` the implicit part on the diagonal.
 #####
 
-@inline function column_external_flux_temperature_slope(i, j, grid, ext, Ts, clock, model_fields)
-    δT = cbrt(eps(eltype(grid))) * max(1, abs(Ts))
-    Qplus = getflux(ext, i, j, grid, Ts + δT, clock, model_fields)
-    Qminus = getflux(ext, i, j, grid, Ts - δT, clock, model_fields)
-    return (Qplus - Qminus) / (2δT)
+# ∂Q/∂T of an external flux, by central differences unless the flux carries its own derivative.
+@inline function column_external_flux_temperature_slope(i, j, grid, ext, T, clock, model_fields)
+    δT = cbrt(eps(eltype(grid))) * max(1, abs(T))
+    Q⁺ = getflux(ext, i, j, grid, T + δT, clock, model_fields)
+    Q⁻ = getflux(ext, i, j, grid, T - δT, clock, model_fields)
+    return (Q⁺ - Q⁻) / 2δT
 end
 
-@inline function column_external_flux_temperature_slope(i, j, grid, ext::LinearizedSurfaceFlux, Ts, clock, model_fields)
-    return getflux(ext.temperature_derivative, i, j, grid, Ts, clock, model_fields)
+@inline column_external_flux_temperature_slope(i, j, grid, ext::LinearizedSurfaceFlux, T, clock, model_fields) =
+    getflux(ext.temperature_derivative, i, j, grid, T, clock, model_fields)
+
+# The flux leaves through the top face and enters through the bottom face.
+@inline column_boundary_orientation(kᶠ) = ifelse(kᶠ == 1, -1, 1)
+
+@inline function column_boundary_energy_factor(bc, ext, i, j, k, kᶠ, grid, auxiliary, fields, clock, model_fields, Δt)
+    T    = @inbounds fields.temperature[i, j, k]
+    ∂E_T = @inbounds fields.temperature_energy_derivative[i, j, k]
+    λ    = column_external_flux_temperature_slope(i, j, grid, ext, T, clock, model_fields)
+    return column_boundary_orientation(kᶠ) * Δt * λ * ∂E_T / Δzᶜᶜᶜ(i, j, k, grid)
 end
 
-@inline function column_bottom_boundary_energy_factor(i, j, k, grid, bc, ext, auxiliary, fields, relation, clock, model_fields, Δt)
-    T = @inbounds fields.temperature[i, j, k]
-    λ = column_external_flux_temperature_slope(i, j, grid, ext, T, clock, model_fields)
-    return -Δt * λ * fields.temperature_energy_derivative[i, j, k] / Δzᶜᶜᶜ(i, j, k, grid)
+@inline function column_boundary_energy_factor(bc::ColumnDirichletBoundary, ext, i, j, k, kᶠ, grid, auxiliary, fields, clock, model_fields, Δt)
+    conductance = column_boundary_temperature_conductance(i, j, kᶠ, k, grid, auxiliary)
+    ∂E_T = @inbounds fields.temperature_energy_derivative[i, j, k]
+    return Δt * conductance * ∂E_T / Δzᶜᶜᶜ(i, j, k, grid)
 end
 
-@inline function column_top_boundary_energy_factor(i, j, k, grid, bc, ext, auxiliary, fields, relation, clock, model_fields, Δt)
-    T = @inbounds fields.temperature[i, j, k]
-    λ = column_external_flux_temperature_slope(i, j, grid, ext, T, clock, model_fields)
-    return Δt * λ * fields.temperature_energy_derivative[i, j, k] / Δzᶜᶜᶜ(i, j, k, grid)
+@inline function column_boundary_energy_factor(bc::MeltingConstrainedFluxBalance, ext, i, j, k, kᶠ, grid, auxiliary, fields, clock, model_fields, Δt)
+    D    = @inbounds auxiliary.surface_fluxes.conductance[i, j, 1]
+    ∂E_T = @inbounds fields.temperature_energy_derivative[i, j, k]
+    return Δt * D * ∂E_T / Δzᶜᶜᶜ(i, j, k, grid)
+end
+
+@inline function column_boundary_energy_flux(bc, ext, i, j, k, kᶠ, grid, auxiliary, fields, relation, clock, model_fields, Δt)
+    T    = @inbounds fields.temperature[i, j, k]
+    E    = @inbounds fields.internal_energy[i, j, k]
+    ∂E_T = @inbounds fields.temperature_energy_derivative[i, j, k]
+    λ    = column_external_flux_temperature_slope(i, j, grid, ext, T, clock, model_fields)
+    return getflux(ext, i, j, grid, T, clock, model_fields) - λ * ∂E_T * E
+end
+
+@inline function column_boundary_energy_flux(bc::ColumnDirichletBoundary, ext, i, j, k, kᶠ, grid, auxiliary, fields, relation, clock, model_fields, Δt)
+    conductance = column_boundary_temperature_conductance(i, j, kᶠ, k, grid, auxiliary)
+    T    = @inbounds fields.temperature[i, j, k]
+    E    = @inbounds fields.internal_energy[i, j, k]
+    ∂E_T = @inbounds fields.temperature_energy_derivative[i, j, k]
+    Tᶠ   = bottom_temperature(i, j, grid, bc, relation.phase_transitions, model_fields)
+    F    = conductance * (Tᶠ - T + ∂E_T * E)
+    Q    = getflux(ext, i, j, grid, Tᶠ, clock, model_fields)
+
+    # The base only conducts: the ocean heat flux melts or freezes the interface.
+    return ifelse(kᶠ == 1, F, Q - F)
+end
+
+# Conduction from the top cell to the surface, Qᶜ, with the conductance D the surface balance gives the top row.
+@inline function column_boundary_energy_flux(bc::MeltingConstrainedFluxBalance, ext, i, j, k, kᶠ, grid, auxiliary, fields, relation, clock, model_fields, Δt)
+    @inbounds begin
+        Qᶜ   = auxiliary.surface_fluxes.heat[i, j, 1]
+        D    = auxiliary.surface_fluxes.conductance[i, j, 1]
+        E    = fields.internal_energy[i, j, k]
+        ∂E_T = fields.temperature_energy_derivative[i, j, k]
+    end
+    return Qᶜ - D * ∂E_T * E
 end
 
 @inline function column_flux_balance_tolerance(grid, external_flux, conductive_flux, conductance, temperature_scale)
     FT = eltype(grid)
     scale = max(1, abs(external_flux), abs(conductive_flux))
-    return max(oftype(scale, 1e-6), 16eps(FT) * scale,
-               8eps(FT) * abs(conductance) * max(1, abs(temperature_scale)))
+    return max(oftype(scale, 1e-6), 16eps(FT) * scale, 8eps(FT) * abs(conductance) * max(1, abs(temperature_scale)))
 end
 
 #####
@@ -53,11 +96,11 @@ end
 ##### M the snow melt that removes all the snow in one step, and D the implicit conductance of the top row.
 #####
 
-# Temperature of a massless surface fed by conductance G from T₀ and losing q + λT + M upward. It is held at Tmax
-# when conduction at Tmax brings at least the true flux there, Qmax, plus M.
-@inline function held_surface_temperature(G, T₀, q, λ, M, Tmax, Qmax)
-    T = min(Tmax, (G * T₀ - q - M) / (G + λ))
-    return ifelse(Qmax + M <= G * (T₀ - Tmax), Tmax, T)
+# Temperature of a massless surface fed by conductance G from T₀ and losing q + λT + M upward. It is held at Tᵐᵃˣ
+# when conduction at Tᵐᵃˣ brings at least the true flux there, Qᵐᵃˣ, plus M.
+@inline function held_surface_temperature(G, T₀, q, λ, M, Tᵐᵃˣ, Qᵐᵃˣ)
+    T = min(Tᵐᵃˣ, (G * T₀ - q - M) / (G + λ))
+    return ifelse(Qᵐᵃˣ + M <= G * (T₀ - Tᵐᵃˣ), Tᵐᵃˣ, T)
 end
 
 @inline function cold_column_surface(T, C, K, B, χ, q, λ, M, Tₘₛ, Qₘₛ, Q)
@@ -80,9 +123,9 @@ end
     return (; Tᵢ = cap, Tₛ, Qₛ, Qᶜ, Qˢ, Qⁱ = max(0, Qᶜ - Qₛ - Qˢ), D = C)
 end
 
-@inline function column_surface_after_snow_melt(T, C, q, λ, M, cap, Q_cap, consolidated, Q)
+@inline function column_surface_after_snow_melt(T, C, q, λ, M, cap, Qᶜᵃᵖ, consolidated, Q)
     # Thin ice stays at its reservoir temperature.
-    Tᵢ = ifelse(consolidated, held_surface_temperature(C, T, q, λ, M, cap, Q_cap), cap)
+    Tᵢ = ifelse(consolidated, held_surface_temperature(C, T, q, λ, M, cap, Qᶜᵃᵖ), cap)
     Qₛ = Q(Tᵢ)
     Qᶜ = C * (T - Tᵢ)
     Qⁱ, D = ifelse(Tᵢ >= cap, (max(0, Qᶜ - Qₛ - M), C), (zero(Qᶜ), C * λ / (C + λ)))
@@ -117,19 +160,22 @@ end
                                                heat_boundary_conditions, consolidation_thickness, snow, clock, model_fields, Δt)
     i, j = @index(Global, NTuple)
     Nz = size(grid, 3)
+
     @inbounds begin
-        h = column_height(i, j, grid)
-        T = fields.temperature[i, j, Nz]
+        h  = column_height(i, j, grid)
+        T  = fields.temperature[i, j, Nz]
         Tₘ = melting_temperature(relation.phase_transitions.liquidus, fields.bulk_salinity[i, j, Nz])
         consolidated = column_consolidated(h, consolidation_thickness[i, j, 1])
+
         # Unconsolidated ice exchanges heat with its isothermal basal reservoir.
-        reservoir_temperature = column_bottom_reference_temperature(i, j, grid, heat_boundary_conditions.bottom, fields, relation, model_fields)
+        reservoir_temperature = column_bottom_reference_temperature(heat_boundary_conditions.bottom, i, j, grid, fields, relation, model_fields)
         cap = ifelse(consolidated, Tₘ, min(reservoir_temperature, Tₘ))
 
         hs = snow.thickness[i, j, 1]
         ρs = get_tracer(i, j, 1, grid, snow.density)
         R, K, Tₘₛ = column_top_surface(snow, hs, h, cap)
-        # Backward-Euler snow balance: ρs L (hsⁿ − hs⁺) = Δt Qˢ.
+
+        # Backward-Euler snow balance: ρs ℒ (hsⁿ − hs⁺) = Δt Qˢ.
         M = ρs * snow.latent_heat * hs / Δt
 
         C = column_boundary_temperature_conductance(i, j, Nz+1, Nz, grid, auxiliary)
@@ -138,8 +184,8 @@ end
 
         Q(Tₛ) = getflux(external_flux, i, j, grid, Tₛ, clock, model_fields)
         Tₛ⁻ = snow.temperature[i, j, 1]
-        λ = column_external_flux_temperature_slope(i, j, grid, external_flux, Tₛ⁻, clock, model_fields)
-        q = Q(Tₛ⁻) - λ * Tₛ⁻
+        λ   = column_external_flux_temperature_slope(i, j, grid, external_flux, Tₛ⁻, clock, model_fields)
+        q   = Q(Tₛ⁻) - λ * Tₛ⁻
         Qₘₛ = Q(Tₘₛ)
 
         s = cold_column_surface(T, C, K, B, χ, q, λ, M, Tₘₛ, Qₘₛ, Q)
@@ -150,7 +196,7 @@ end
         s = ifelse(consolidated, s, column_surface_into_reservoir(s))
         residual = column_surface_balance_residual(grid, s, T, C, K, λ, (hs > 0) & !snow_melts_out)
 
-        active = !Oceananigans.ImmersedBoundaries.immersed_cell(i, j, Nz, grid) & (h > 0)
+        active = !immersed_cell(i, j, Nz, grid) & (h > 0)
         s = ifelse(active, (; s..., residual), column_surface_without_ice(T, s, residual))
 
         auxiliary.surface_temperature[i, j, 1] = s.Tᵢ
@@ -161,65 +207,4 @@ end
         auxiliary.surface_fluxes.snow_melt[i, j, 1] = s.Qˢ
         auxiliary.surface_fluxes.residual[i, j, 1] = s.residual
     end
-end
-
-@inline function column_bottom_boundary_energy_factor(i, j, k, grid, bc::ColumnDirichletBoundary, ext, auxiliary, fields, relation, clock, model_fields, Δt)
-    conductance = column_boundary_temperature_conductance(i, j, 1, k, grid, auxiliary)
-    TE = @inbounds fields.temperature_energy_derivative[i, j, k]
-    return Δt * conductance * TE / Δzᶜᶜᶜ(i, j, k, grid)
-end
-
-@inline function column_top_boundary_energy_factor(i, j, k, grid, bc::ColumnDirichletBoundary, ext, auxiliary, fields, relation, clock, model_fields, Δt)
-    Nz = size(grid, 3)
-    conductance = column_boundary_temperature_conductance(i, j, Nz+1, k, grid, auxiliary)
-    TE = @inbounds fields.temperature_energy_derivative[i, j, k]
-    return Δt * conductance * TE / Δzᶜᶜᶜ(i, j, k, grid)
-end
-
-@inline function column_top_boundary_energy_factor(i, j, k, grid, bc::MeltingConstrainedFluxBalance, ext, auxiliary, fields, relation, clock, model_fields, Δt)
-    @inbounds conductance = auxiliary.surface_fluxes.conductance[i, j, 1]
-    TE = @inbounds fields.temperature_energy_derivative[i, j, k]
-    return Δt * conductance * TE / Δzᶜᶜᶜ(i, j, k, grid)
-end
-
-@inline function column_bottom_boundary_energy_flux(i, j, k, grid, bc, ext, auxiliary, fields, relation, clock, model_fields, Δt)
-    T = @inbounds fields.temperature[i, j, k]
-    λ = column_external_flux_temperature_slope(i, j, grid, ext, T, clock, model_fields)
-    return - getflux(ext, i, j, grid, T, clock, model_fields) + λ * fields.temperature_energy_derivative[i, j, k] * fields.internal_energy[i, j, k]
-end
-
-@inline function column_top_boundary_energy_flux(i, j, k, grid, bc, ext, auxiliary, fields, relation, clock, model_fields, Δt)
-    T = @inbounds fields.temperature[i, j, k]
-    λ = column_external_flux_temperature_slope(i, j, grid, ext, T, clock, model_fields)
-    return - getflux(ext, i, j, grid, T, clock, model_fields) + λ * fields.temperature_energy_derivative[i, j, k] * fields.internal_energy[i, j, k]
-end
-
-# A Dirichlet base couples to the interior by conduction only; its external flux enters the basal Stefan balance.
-@inline function column_bottom_boundary_energy_flux(i, j, k, grid, bc::ColumnDirichletBoundary, ext, auxiliary, fields, relation, clock, model_fields, Δt)
-    conductance = column_boundary_temperature_conductance(i, j, 1, k, grid, auxiliary)
-    T  = @inbounds fields.temperature[i, j, k]
-    E  = @inbounds fields.internal_energy[i, j, k]
-    TE = @inbounds fields.temperature_energy_derivative[i, j, k]
-    Tᵇ = column_dirichlet_temperature(i, j, grid, bc, relation, model_fields)
-    return conductance * (T - Tᵇ - TE * E)
-end
-
-@inline function column_top_boundary_energy_flux(i, j, k, grid, bc::ColumnDirichletBoundary, ext, auxiliary, fields, relation, clock, model_fields, Δt)
-    Nz = size(grid, 3)
-    conductance = column_boundary_temperature_conductance(i, j, Nz+1, k, grid, auxiliary)
-    T  = @inbounds fields.temperature[i, j, k]
-    E  = @inbounds fields.internal_energy[i, j, k]
-    TE = @inbounds fields.temperature_energy_derivative[i, j, k]
-    Tᵇ = column_dirichlet_temperature(i, j, grid, bc, relation, model_fields)
-    return conductance * (Tᵇ - T + TE * E) - getflux(ext, i, j, grid, Tᵇ, clock, model_fields)
-end
-
-@inline function column_top_boundary_energy_flux(i, j, k, grid, bc::MeltingConstrainedFluxBalance, ext, auxiliary, fields, relation, clock, model_fields, Δt)
-    @inbounds begin
-        Q = auxiliary.surface_fluxes.heat[i, j, 1]
-        C = auxiliary.surface_fluxes.conductance[i, j, 1]
-        E = fields.internal_energy[i, j, k]
-        TE = fields.temperature_energy_derivative[i, j, k]
-    end
-    return -Q + C * TE * E
 end
