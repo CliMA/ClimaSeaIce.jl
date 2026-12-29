@@ -29,19 +29,21 @@ end
 
 Adapt.@adapt_structure ColumnEnergyThermodynamics
 
+@kernel function _set_column_field!(field, grid, profile)
+    i, j, k = @index(Global, NTuple)
+    rᵇ = rnode(i, j, 1, grid, Center(), Center(), Face())
+    ζ  = (rnode(i, j, k, grid, Center(), Center(), Center()) - rᵇ) / grid.Lz
+    @inbounds field[i, j, k] = profile(ζ)
+end
+
 # Functions are evaluated at the normalized height above the ice base, ζ ∈ [0, 1].
-function set_column_field!(field, value)
-    if value isa Function
-        grid = field.grid
-        Nz = size(grid, 3)
-        rᵇ = rnode(1, 1, 1, grid, Center(), Center(), Face())
-        ζ = [(rnode(1, 1, k, grid, Center(), Center(), Center()) - rᵇ) / grid.Lz for k in 1:Nz]
-        interior(field) .= on_architecture(architecture(grid), reshape(value.(ζ), 1, 1, Nz))
-    else
-        set!(field, value)
-    end
+function set_column_field!(field, profile::Function)
+    grid = field.grid
+    launch!(architecture(grid), grid, :xyz, _set_column_field!, field, grid, profile)
     return nothing
 end
+
+set_column_field!(field, value) = set!(field, value)
 
 function ColumnEnergyThermodynamics(grid;
                                     relation = QuadraticLiquidusEnergyRelation(eltype(grid)),
@@ -69,7 +71,8 @@ function ColumnEnergyThermodynamics(grid;
                  upper_diagonal                = CenterField(grid),
                  surface_temperature           = Field{Center, Center, Nothing}(grid),
                  bottom_external_flux          = Field{Center, Center, Nothing}(grid),
-                 surface_start_energy          = Field{Center, Center, Nothing}(grid))
+                 start_energy                  = CenterField(grid),
+                 surface_temperature_change    = Field{Center, Center, Nothing}(grid))
 
     solver = BatchedTridiagonalSolver(grid; auxiliary.lower_diagonal, auxiliary.diagonal, auxiliary.upper_diagonal,
                                       tridiagonal_direction = ZDirection())
@@ -101,11 +104,16 @@ function evolving_salinity_mushy_thermodynamics(grid; energy_transport = Conduct
     return ColumnEnergyThermodynamics(grid; salinity_closure = PrognosticBulkSalinity(), energy_transport, salinity_transport, kw...)
 end
 
+# `bulk_salinity` stays verbose because `S` is the model's `ice_salinity` in `fields(model)`.
 function Oceananigans.fields(thermodynamics::ColumnEnergyThermodynamics)
     Φ = thermodynamics.fields
-    return (E = Φ.internal_energy, bulk_salinity = Φ.bulk_salinity, T = Φ.temperature, liquid_fraction = Φ.liquid_fraction,
-            brine_salinity = Φ.brine_salinity, temperature_energy_derivative = Φ.temperature_energy_derivative,
-            temperature_salinity_derivative = Φ.temperature_salinity_derivative)
+    return (E    = Φ.internal_energy,
+            T    = Φ.temperature,
+            ϕ    = Φ.liquid_fraction,
+            Sₗ   = Φ.brine_salinity,
+            ∂E_T = Φ.temperature_energy_derivative,
+            ∂S_T = Φ.temperature_salinity_derivative,
+            bulk_salinity = Φ.bulk_salinity)
 end
 
 function Oceananigans.prognostic_fields(thermodynamics::ColumnEnergyThermodynamics)

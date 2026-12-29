@@ -36,9 +36,9 @@ end
             right_flux = k == Nz ? column_boundary_energy_flux(bcs.top, Qe.top, i, j, k, Nz+1, grid, auxiliary, fields, relation, clock, model_fields, Δt) :
                                    salinity_coupling_flux(i, j, k+1, grid, C, S)
 
-            flux_tendency = (right_flux + I[i, j, k+1] - left_flux - I[i, j, k]) / Δzᶜᶜᶜ(i, j, k, grid)
+            flux_tendency = (left_flux + I[i, j, k] - right_flux - I[i, j, k+1]) / Δzᶜᶜᶜ(i, j, k, grid)
 
-            # Conservative moving-grid balance: Jⁿ⁺¹ Δr Eⁿ⁺¹ = Jⁿ Δr Eⁿ + δzᵤ Eᵘᵖᵤ - δzₗ Eᵘᵖₗ + Δt (Fᵤ - Fₗ)
+            # Conservative moving-grid balance: Jⁿ⁺¹ Δr Eⁿ⁺¹ = Jⁿ Δr Eⁿ + δzᵤ Eᵘᵖᵤ - δzₗ Eᵘᵖₗ + Δt (Fₗ - Fᵤ)
             Eᵇ = moving_bottom_boundary_value(bcs.bottom, i, j, grid, fields, relation, model_fields)
             moving_tendency = (moving_face_displacement_flux(i, j, k+1, grid, E, Eᵇ) -
                                moving_face_displacement_flux(i, j, k, grid, E, Eᵇ)) / Δzᶜᶜᶜ(i, j, k, grid)
@@ -83,17 +83,22 @@ end
 
     @inbounds begin
         conductance = column_boundary_temperature_conductance(i, j, Nz+1, Nz, grid, auxiliary)
-        Tₘ = melting_temperature(relation.phase_transitions.liquidus, fields.bulk_salinity[i, j, Nz])
-        Tₛ = column_surface_temperature_balance(i, j, grid, auxiliary.surface_temperature[i, j, 1], conductance,
-                                                fields.temperature[i, j, Nz], external_flux, clock, model_fields)
-        auxiliary.surface_temperature[i, j, 1] = min(Tₛ, Tₘ)
+        Tₘ  = melting_temperature(relation.phase_transitions.liquidus, fields.bulk_salinity[i, j, Nz])
+        Tₛ⁻ = auxiliary.surface_temperature[i, j, 1]
+        Tₛ  = column_surface_temperature_balance(i, j, grid, Tₛ⁻, conductance, fields.temperature[i, j, Nz],
+                                                 external_flux, clock, model_fields)
+        Tₛ  = min(Tₛ, Tₘ)
+
+        auxiliary.surface_temperature[i, j, 1] = Tₛ
+        auxiliary.surface_temperature_change[i, j, 1] = abs(Tₛ - Tₛ⁻)
     end
 end
 
 """
     update_column_surface_temperature!(thermodynamics, external_flux, clock, model_fields)
 
-Solve the massless-surface balance for the surface temperature, capped at the melting temperature of the top cell.
+Solve the massless-surface balance for the surface temperature, capped at the melting temperature of the top cell,
+and store the magnitude of its change in `auxiliary.surface_temperature_change`.
 """
 function update_column_surface_temperature!(thermodynamics::ColumnEnergyThermodynamics, external_flux, clock, model_fields)
     grid = thermodynamics.fields.internal_energy.grid

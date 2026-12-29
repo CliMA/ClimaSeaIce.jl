@@ -27,23 +27,20 @@ function column_surface_energy_solve!(::MeltingConstrainedFluxBalance, thermodyn
                                       external_heat_fluxes, clock, model_fields, consolidation_thickness, Δt; max_iterations = 20)
     grid = thermodynamics.fields.internal_energy.grid
     tolerance = sqrt(eps(eltype(grid)))
-    Tₛ = interior(thermodynamics.auxiliary.surface_temperature)
-    E = interior(thermodynamics.fields.internal_energy)
-    Nz = size(grid, 3)
+    E   = thermodynamics.fields.internal_energy
+    E⁰  = thermodynamics.auxiliary.start_energy
+    ΔTₛ = thermodynamics.auxiliary.surface_temperature_change
 
-    E⁰ = copy(E)
-    interior(thermodynamics.auxiliary.surface_start_energy) .= view(E⁰, :, :, Nz:Nz)
-    Tₛ⁻ = similar(Tₛ)
+    parent(E⁰) .= parent(E)
 
     for iteration in 1:max_iterations
-        Tₛ⁻ .= Tₛ
-        E .= E⁰
+        parent(E) .= parent(E⁰)
         compute_column_thermodynamic_diagnostics!(thermodynamics)
         assemble_column_energy_system!(thermodynamics, external_heat_fluxes, clock, model_fields, consolidation_thickness, Δt)
-        solve!(thermodynamics.fields.internal_energy, thermodynamics.solver, thermodynamics.auxiliary.rhs)
+        solve!(E, thermodynamics.solver, thermodynamics.auxiliary.rhs)
         compute_column_thermodynamic_diagnostics!(thermodynamics)
         update_column_surface_temperature!(thermodynamics, external_heat_fluxes.top, clock, model_fields)
-        maximum(abs, Tₛ .- Tₛ⁻) <= tolerance && break
+        maximum(interior(ΔTₛ)) <= tolerance && break
     end
 
     return nothing

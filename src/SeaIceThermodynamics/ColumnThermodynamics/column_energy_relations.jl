@@ -15,9 +15,13 @@ abstract type AbstractColumnEnergyRelation end
     internal_energy(relation::AbstractColumnEnergyRelation, temperature, bulk_salinity)
 
 Return the volumetric internal energy of a mushy sea-ice mixture with temperature `temperature`
-and bulk salinity `bulk_salinity`, assuming a linear liquidus and vanishing solid-ice salinity.
+and bulk salinity `bulk_salinity`, assuming vanishing solid-ice salinity. The relation depends on the liquidus of
+`relation.phase_transitions` through `internal_energy(liquidus, relation, temperature, bulk_salinity)`.
 """
-@inline function internal_energy(relation::AbstractColumnEnergyRelation, temperature, bulk_salinity)
+@inline internal_energy(relation::AbstractColumnEnergyRelation, temperature, bulk_salinity) =
+    internal_energy(relation.phase_transitions.liquidus, relation, temperature, bulk_salinity)
+
+@inline function internal_energy(::LinearLiquidus, relation, temperature, bulk_salinity)
     T₀ = reference_temperature(relation)
     m  = liquidus_slope(relation)
     a  = solid_volumetric_heat_capacity(relation)
@@ -31,10 +35,14 @@ end
 """
     temperature(relation::AbstractColumnEnergyRelation, internal_energy, bulk_salinity)
 
-Recover temperature from volumetric `internal_energy` and bulk salinity by taking the cold/mushy
-root of the quadratic liquidus-energy relation.
+Recover temperature from volumetric `internal_energy` and bulk salinity by inverting the liquidus-energy relation
+through `temperature(liquidus, relation, internal_energy, bulk_salinity)`. With a `LinearLiquidus` the relation is
+quadratic in temperature and the inverse is its cold/mushy root; a nonlinear liquidus needs a root solve.
 """
-@inline function temperature(relation::AbstractColumnEnergyRelation, internal_energy, bulk_salinity)
+@inline temperature(relation::AbstractColumnEnergyRelation, internal_energy, bulk_salinity) =
+    temperature(relation.phase_transitions.liquidus, relation, internal_energy, bulk_salinity)
+
+@inline function temperature(::LinearLiquidus, relation, internal_energy, bulk_salinity)
     T₀ = reference_temperature(relation)
     m  = liquidus_slope(relation)
     a  = solid_volumetric_heat_capacity(relation)
@@ -153,7 +161,15 @@ end
                                     shape_parameter_a=0.407, shape_parameter_b=0.573])
 
 CICE/Icepack BL99 fixed drained-ice salinity profile, a function of the normalized height above the ice base
-`ζ ∈ [0, 1]`; the normalized depth below the surface is `s = 1 - ζ`.
+`ζ ∈ [0, 1]`. With the normalized depth below the surface ``s = 1 - ζ``, the bulk salinity is
+
+```math
+S(s) = \\frac{S_{max}}{2} \\left[ 1 - \\cos \\left( π s^{a / (s + b)} \\right) \\right],
+```
+
+where ``S_{max}`` is `maximum_salinity` and ``a`` and ``b`` are `shape_parameter_a` and `shape_parameter_b`.
+Salinity increases from zero at the surface to ``S_{max}`` at the base, and the depth-dependent exponent ``a / (s + b)``
+sets how fast. The defaults are Icepack's `saltmax`, `nsal`, and `msal` (Bitz and Lipscomb, 1999).
 """
 struct FixedDrainedIceSalinityProfile{FT} <: Function
     maximum_salinity :: FT

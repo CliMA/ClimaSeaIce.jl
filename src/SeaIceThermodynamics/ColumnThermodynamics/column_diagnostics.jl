@@ -6,7 +6,7 @@ salinity_diffusivity(::NoSalinityTransport) = 0
 salinity_diffusivity(transport::BulkSalinityDiffusion) = transport.diffusivity
 
 @inline shortwave_flux(::NoShortwaveAbsorption, z, zᵗ) = zero(z)
-@inline shortwave_flux(absorption::ExponentialShortwaveAbsorption, z, zᵗ) = absorption.surface_transmission * exp((z - zᵗ) / absorption.attenuation_scale)
+@inline shortwave_flux(absorption::ExponentialShortwaveAbsorption, z, zᵗ) = - absorption.surface_transmission * exp((z - zᵗ) / absorption.attenuation_scale)
 
 @kernel function _compute_column_internal_energy!(Φ, relation)
     i, j, k = @index(Global, NTuple)
@@ -60,17 +60,25 @@ end
     κE = energy_transport.diffusivity
 
     @inbounds begin
-        T = fields.temperature
-        S = fields.bulk_salinity
-        TE = (fields.temperature_energy_derivative[i, j, kᵇ] + fields.temperature_energy_derivative[i, j, kᵗ]) / 2
-        TS = (fields.temperature_salinity_derivative[i, j, kᵇ] + fields.temperature_salinity_derivative[i, j, kᵗ]) / 2
+        Tᵇ = fields.temperature[i, j, kᵇ]
+        Tᵗ = fields.temperature[i, j, kᵗ]
+        Sᵇ = fields.bulk_salinity[i, j, kᵇ]
+        Sᵗ = fields.bulk_salinity[i, j, kᵗ]
+        ∂E_T = (fields.temperature_energy_derivative[i, j, kᵇ] + fields.temperature_energy_derivative[i, j, kᵗ]) / 2
+        ∂S_T = (fields.temperature_salinity_derivative[i, j, kᵇ] + fields.temperature_salinity_derivative[i, j, kᵗ]) / 2
+    end
 
-        K = ifelse(kᵇ == kᵗ, ice_thermal_conductivity(κT, T[i, j, kᵗ], S[i, j, kᵗ]),
-                   face_thermal_conductivity(κT, T[i, j, kᵇ], S[i, j, kᵇ], Δzᶜᶜᶜ(i, j, kᵇ, grid), T[i, j, kᵗ], S[i, j, kᵗ], Δzᶜᶜᶜ(i, j, kᵗ, grid)))
+    Δzᵇ = Δzᶜᶜᶜ(i, j, kᵇ, grid)
+    Δzᵗ = Δzᶜᶜᶜ(i, j, kᵗ, grid)
 
+    Kᶜ = ice_thermal_conductivity(κT, Tᵗ, Sᵗ)
+    Kᶠ = face_thermal_conductivity(κT, Tᵇ, Sᵇ, Δzᵇ, Tᵗ, Sᵗ, Δzᵗ)
+    K  = ifelse(kᵇ == kᵗ, Kᶜ, Kᶠ)
+
+    @inbounds begin
         auxiliary.thermal_conductivity[i, j, k] = K
-        auxiliary.effective_energy_diffusivity[i, j, k] = K * TE + κE
-        auxiliary.salinity_coupling_diffusivity[i, j, k] = K * TS
+        auxiliary.effective_energy_diffusivity[i, j, k] = K * ∂E_T + κE
+        auxiliary.salinity_coupling_diffusivity[i, j, k] = K * ∂S_T
     end
 end
 
@@ -146,7 +154,7 @@ end
     return δz * value
 end
 
-@inline salinity_coupling_flux(i, j, k, grid, C, S) = @inbounds(C[i, j, k] * (S[i, j, k] - S[i, j, k-1]) / Δzᶜᶜᶠ(i, j, k, grid))
+@inline salinity_coupling_flux(i, j, k, grid, C, S) = @inbounds(- C[i, j, k] * (S[i, j, k] - S[i, j, k-1]) / Δzᶜᶜᶠ(i, j, k, grid))
 
 @inline column_boundary_temperature_conductance(i, j, kᶠ, kᶜ, grid, auxiliary) = @inbounds 2 * auxiliary.thermal_conductivity[i, j, kᶠ] / Δzᶜᶜᶜ(i, j, kᶜ, grid)
 

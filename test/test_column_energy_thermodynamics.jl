@@ -1,6 +1,6 @@
 using ClimaSeaIce.SeaIceThermodynamics:
     BulkSalinityDiffusion,
-    SeaIceColumnDiscretization,
+    SeaIceVerticalDiscretization,
     ConductiveTemperatureTransport,
     ExponentialShortwaveAbsorption,
     BubblyBrineConductivity,
@@ -10,7 +10,7 @@ using ClimaSeaIce.SeaIceThermodynamics:
     FluxFunction,
     MeltingConstrainedFluxBalance,
     IceWaterThermalEquilibrium,
-    MaykutUntersteinerConductivity,
+    BrinePocketConductivity,
     NoSalinityTransport,
     PrescribedTemperature,
     QuadraticLiquidusEnergyRelation,
@@ -301,7 +301,7 @@ end
 end
 
 @testset "CICE-compatible thermal conductivity closures" begin
-    maykut = MaykutUntersteinerConductivity(Float64)
+    maykut = BrinePocketConductivity(Float64)
     bubbly = BubblyBrineConductivity(Float64)
 
     # k = 2.03 + 0.13 S / T (MU71) and k = 2.11 - 0.011 T + 0.09 S / T (bubbly), in W m⁻¹ K⁻¹
@@ -314,7 +314,7 @@ end
     @test ice_thermal_conductivity(maykut, -1e-12, 5.0) == maykut.minimum_conductivity
     @test ice_thermal_conductivity(bubbly, -1e-12, 5.0) == bubbly.minimum_conductivity
 
-    grid = RectilinearGrid(size = 4, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = 4, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
     profile = FixedDrainedIceSalinityProfile(Float64)
     thermodynamics = prescribed_salinity_enthalpy_thermodynamics(grid;
         relation = FixedSalinityBrinePocketEnergyRelation(Float64),
@@ -341,7 +341,7 @@ end
 #####
 
 function pure_ice_conductive_column(N; diffusivity = 1.0)
-    grid = RectilinearGrid(size = N, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = N, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
 
     relation = QuadraticLiquidusEnergyRelation(Float64)
     heat_capacity = relation.phase_transitions.density * relation.phase_transitions.heat_capacity
@@ -396,7 +396,7 @@ function temporal_manufactured_solution_error(dt; N = 128, final_time = 0.16, di
 end
 
 @testset "Column energy thermodynamics fields and state" begin
-    grid = RectilinearGrid(size = 4, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = 4, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
     relation = QuadraticLiquidusEnergyRelation(Float64)
 
     fixed = prescribed_salinity_enthalpy_thermodynamics(grid;
@@ -442,7 +442,7 @@ end
 end
 
 @testset "Column energy fixed-grid time step" begin
-    grid = RectilinearGrid(size = 8, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = 8, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
 
     relation = QuadraticLiquidusEnergyRelation(Float64)
     energy_transport = ConductiveTemperatureTransport(conductivity = 2.0)
@@ -505,8 +505,8 @@ end
     shortwave_forced_energy = column_integrated_energy(shortwave_forced)
     compute_column_shortwave_flux!(shortwave_forced)
 
-    @test column_values(shortwave_forced.auxiliary.shortwave_flux)[end] ≈ 3.0
-    @test column_values(shortwave_forced.auxiliary.shortwave_flux)[1] ≈ 3.0 * exp(-4)
+    @test column_values(shortwave_forced.auxiliary.shortwave_flux)[end] ≈ -3.0
+    @test column_values(shortwave_forced.auxiliary.shortwave_flux)[1] ≈ -3.0 * exp(-4)
 
     column_step!(shortwave_forced, insulating_fluxes(), 100.0)
     expected_shortwave_change = 100.0 * 3.0 * (1 - exp(-4))
@@ -557,7 +557,7 @@ end
     @test maximum(abs.(column_values(prescribed_base.fields.temperature) .- expected_temperature)) < 1e-11
 end
 
-# Set the SeaIceColumnDiscretization interfaces to a previous→current thickness change. `move = :top` keeps the
+# Set the SeaIceVerticalDiscretization interfaces to a previous→current thickness change. `move = :top` keeps the
 # base at `surface` and moves the surface (the default, e.g. surface melt/snow-ice); `move = :base` keeps the
 # surface at `surface` and moves the base (basal congelation/melt).
 function set_column_metric!(grid, previous, current; surface = 0, move = :top)
@@ -573,7 +573,7 @@ function set_column_metric!(grid, previous, current; surface = 0, move = :top)
 end
 
 @testset "Column energy moving-grid metric" begin
-    grid = RectilinearGrid(size = 4, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = 4, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
 
     relation = QuadraticLiquidusEnergyRelation(Float64)
     no_transport = ConductiveTemperatureTransport(conductivity = 0.0)
@@ -620,7 +620,7 @@ end
 
     @test column_values(thermodynamics.fields.internal_energy) ≈ expected_expanded_profile
 
-    basal_grid = RectilinearGrid(size = 4, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    basal_grid = RectilinearGrid(size = 4, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
 
     # Congelation lays down ice at the basal Dirichlet temperature; the swept enthalpy is the BL99 new-ice
     # enthalpy internal_energy(relation, Tᵇ, S). With zero conductivity the Dirichlet face adds nothing to the
@@ -661,7 +661,7 @@ end
     # Upward-positive top flux removes energy: net change is Δt·(−Qᵘ) = −20.
     @test abs(column_integrated_energy(flux_forced) - 1.25 * flux_initial_energy + 20.0) < 1e-8
 
-    salinity_grid = RectilinearGrid(size = 4, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    salinity_grid = RectilinearGrid(size = 4, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
 
     evolving = evolving_salinity_mushy_thermodynamics(salinity_grid;
         relation,
@@ -711,7 +711,7 @@ function salinity_variance(thermodynamics)
 end
 
 @testset "Column salinity fixed-grid time step" begin
-    grid = RectilinearGrid(size = 8, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = 8, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
 
     relation = QuadraticLiquidusEnergyRelation(Float64)
     energy_transport = ConductiveTemperatureTransport(conductivity = 2.0)
@@ -764,7 +764,7 @@ end
 end
 
 @testset "Column melting-limited surface balance" begin
-    grid = RectilinearGrid(size = 1, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = 1, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
 
     relation = QuadraticLiquidusEnergyRelation(Float64)
     bulk_salinity = 5.0
@@ -800,7 +800,7 @@ end
 @testset "Coupled surface melt uses start-of-step enthalpy" begin
     Nz = 4
     h₀ = 0.1
-    grid = RectilinearGrid(size = Nz, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = Nz, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
 
     relation = QuadraticLiquidusEnergyRelation(Float64)
     phase_transitions = relation.phase_transitions
@@ -843,7 +843,7 @@ end
 end
 
 @testset "Column surface melt moves only the surface and reports its mass flux" begin
-    grid = RectilinearGrid(size = 4, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = 4, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
     thermodynamics = prescribed_salinity_enthalpy_thermodynamics(grid;
         salinity_profile = 3.0,
         energy_transport = ConductiveTemperatureTransport(conductivity = 0.0),
@@ -870,7 +870,7 @@ end
 end
 
 @testset "Column sublimation removes ice at the surface and exchanges no mass with the ocean" begin
-    grid = RectilinearGrid(size = 4, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = 4, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
     thermodynamics = prescribed_salinity_enthalpy_thermodynamics(grid;
         energy_transport = ConductiveTemperatureTransport(conductivity = 0.0),
         heat_boundary_conditions = insulating_boundaries())
@@ -899,7 +899,7 @@ end
 end
 
 @testset "set! syncs the column grid and evaluates profiles at the normalized height" begin
-    grid = RectilinearGrid(size = 8, z = SeaIceColumnDiscretization((0, 2)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = 8, z = SeaIceVerticalDiscretization((0, 2)), topology = (Flat, Flat, Bounded))
     thermodynamics = prescribed_salinity_enthalpy_thermodynamics(grid;
         salinity_profile = 0.0,
         energy_transport = ConductiveTemperatureTransport(conductivity = 2.0),
@@ -920,7 +920,7 @@ end
 
 @testset "Column implicit surface temperature solve" begin
     Nz = 8
-    grid = RectilinearGrid(size = Nz, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = Nz, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
 
     relation = QuadraticLiquidusEnergyRelation(Float64)
     conductivity = 2.0
@@ -955,7 +955,7 @@ end
 end
 
 @testset "A prescribed cold top grows a column without a top_heat_flux" begin
-    grid = RectilinearGrid(size = 4, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+    grid = RectilinearGrid(size = 4, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
     thermodynamics = prescribed_salinity_enthalpy_thermodynamics(grid;
         heat_boundary_conditions = (top = PrescribedTemperature(-10.0), bottom = IceWaterThermalEquilibrium(salinity = 0)))
     model = SeaIceModel(grid; ice_thermodynamics = thermodynamics)

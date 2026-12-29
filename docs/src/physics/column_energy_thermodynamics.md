@@ -75,15 +75,15 @@ abs(recovered_temperature + 10) < 1e-12 && 0 <= ϕ <= 1 && isfinite(Sₗ)
 On a stationary vertical grid the column solves
 
 ```math
-\partial_t E = \partial_z J^E + \partial_z I,
+\partial_t E = - \partial_z (J^E + I),
 \qquad
-\partial_t S = \partial_z J_S.
+\partial_t S = - \partial_z J^S,
 ```
 
-The energy flux closure is
+where every flux is upward-positive, the same convention as the external heat fluxes. The energy flux closure is
 
 ```math
-J^E = k \partial_z T + \kappa_E \partial_z E,
+J^E = - k \partial_z T - \kappa_E \partial_z E,
 ```
 
 represented by [`ConductiveTemperatureTransport`](@ref), whose `diffusivity` ``\kappa_E`` defaults to zero. Bulk-salinity transport is either disabled with
@@ -99,20 +99,20 @@ a one-sided conductive temperature boundary that is linearized implicitly into t
 energy system. At the bottom face this uses
 
 ```math
-F^E_{1/2} = G_{1/2} (T_1^{n+1} - T_b),
+J^E_{1/2} = G_{1/2} (T_b - T_1^{n+1}),
 \qquad
 G_{1/2} = \frac{2 k_1^n}{\Delta z_1^{n+1}},
 ```
 
 and the top face uses the corresponding
-``F^E_{N+1/2} = G_{N+1/2}(T_t - T_N^{n+1})``. This matches the BL99/Icepack
+``J^E_{N+1/2} = G_{N+1/2}(T_N^{n+1} - T_t)``. This matches the BL99/Icepack
 bottom-ocean-temperature conductance used by the validation replay.
 [`MeltingConstrainedFluxBalance`](@ref) imposes a top surface flux but caps the
 applied column energy at the complete-melt threshold of the top cell,
 returning the excess as a Stefan residual for surface melt.
 [`ExponentialShortwaveAbsorption`](@ref) adds a Beer-law shortwave flux ``I``
 with prescribed transmitted flux at the top face and an e-folding attenuation
-scale.
+scale; shortwave radiation travels downward, so ``I \le 0``.
 
 ## Semi-Implicit Step
 
@@ -120,7 +120,7 @@ Conductive temperature transport is linearized using the thermodynamic
 derivatives:
 
 ```math
-\partial_z (k \partial_z T)
+- \partial_z J^E
 \approx
 \partial_z \left[
 \left(k \frac{\partial T}{\partial E} + \kappa_E\right) \partial_z E^{n+1}
@@ -130,13 +130,12 @@ derivatives:
 
 This yields a backward-Euler tridiagonal system for ``E^{n+1}``. The scalar
 bulk-salinity diffusion step uses the same tridiagonal machinery when bulk
-salinity is prognostic. The CPU path uses an allocation-free Thomas sweep over
-the same coefficient fields; non-CPU architectures use the Oceananigans batched
-tridiagonal solver path.
+salinity is prognostic. Both systems are solved with the Oceananigans
+`BatchedTridiagonalSolver`.
 
 ### Moving Vertical Metric
 
-When the grid uses `MutableVerticalDiscretization`, the vertical coordinate is
+When the grid uses [`SeaIceVerticalDiscretization`](@ref), the vertical coordinate is
 treated in conservative moving-coordinate form. Let ``r`` be the reference
 coordinate and
 
@@ -153,7 +152,7 @@ implicitly and the metric motion explicitly. The implemented thermodynamic
 column holds ``\eta`` fixed over the scalar step and represents bottom-fixed
 top ablation or top-fixed basal growth by choosing the reference interval and
 ``\eta`` before updating ``\mathcal{J}``. In the code this metric is Oceananigans'
-``\sigma`` field on `MutableVerticalDiscretization`; the previous metric
+``\sigma`` metric of [`SeaIceVerticalDiscretization`](@ref); the previous metric
 ``\sigma^-`` and current metric ``\sigma^n`` define the face displacement used by
 the moving-face flux,
 
@@ -170,10 +169,10 @@ represented by the discretization is
 
 ```math
 \partial_t(\mathcal{J} E)
-= \partial_r(F^E + I) + \partial_r(\dot z_g E^{up}),
+= - \partial_r(F^E + I) + \partial_r(\dot z_g E^{up}),
 \qquad
 \partial_t(\mathcal{J} S)
-= \partial_r F^S + \partial_r(\dot z_g S^{up}),
+= - \partial_r F^S + \partial_r(\dot z_g S^{up}),
 ```
 
 where ``\dot z_g`` is the grid-face velocity and ``E^{up}`` and ``S^{up}``
@@ -188,8 +187,8 @@ finite-volume energy update used by the solver is therefore
 - \delta z_{g,k-1/2} E^{up}_{k-1/2}
 \right]
 + \Delta t \left[
-(F^E + I)_{k+1/2}^{n+1}
-- (F^E + I)_{k-1/2}^{n+1}
+(F^E + I)_{k-1/2}^{n+1}
+- (F^E + I)_{k+1/2}^{n+1}
 \right],
 ```
 
@@ -202,8 +201,8 @@ Thus, after division by the current physical layer thickness,
 E_k^{n+1}
 = \frac{\mathcal{J}^n}{\mathcal{J}^{n+1}} E_k^n
 + \frac{\Delta t}{\Delta z_k^{n+1}}
-\left[(F^E + I)_{k+1/2}^{n+1}
-- (F^E + I)_{k-1/2}^{n+1}\right]
+\left[(F^E + I)_{k-1/2}^{n+1}
+- (F^E + I)_{k+1/2}^{n+1}\right]
 + \frac{
 \delta z_{g,k+1/2} E^{up}_{k+1/2}
 - \delta z_{g,k-1/2} E^{up}_{k-1/2}}
@@ -236,7 +235,7 @@ transport. Prognostic bulk salinity uses the analogous conservative equation
 \delta z_{g,k+1/2} S^{up}_{k+1/2}
 - \delta z_{g,k-1/2} S^{up}_{k-1/2}
 \right]
-+ \Delta t \left[F^S_{k+1/2}^{n+1} - F^S_{k-1/2}^{n+1}\right].
++ \Delta t \left[F^S_{k-1/2}^{n+1} - F^S_{k+1/2}^{n+1}\right].
 ```
 
 Thus a no-flux moving-boundary step preserves uniform energy and salinity
@@ -262,7 +261,7 @@ using Oceananigans.Units
 using ClimaSeaIce
 using ClimaSeaIce.SeaIceThermodynamics: ConductiveTemperatureTransport, IceWaterThermalEquilibrium
 
-grid = RectilinearGrid(size = 8, z = SeaIceColumnDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
+grid = RectilinearGrid(size = 8, z = SeaIceVerticalDiscretization((0, 1)), topology = (Flat, Flat, Bounded))
 
 thermodynamics = prescribed_salinity_enthalpy_thermodynamics(grid;
     energy_transport = ConductiveTemperatureTransport(conductivity = 2),

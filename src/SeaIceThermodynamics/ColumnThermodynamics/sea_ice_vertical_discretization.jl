@@ -7,7 +7,7 @@ using Oceananigans.Utils: launch!
 using KernelAbstractions: @kernel, @index
 
 """
-    SeaIceColumnDiscretization(reference_faces)
+    SeaIceVerticalDiscretization(reference_faces)
 
 Vertical coordinate for a sea-ice column whose surface and base interfaces move independently. The reference layers
 partition `reference_faces = (rᵇ, rᵗ)`, and the height of the reference node `r` in column `(i, j)` is
@@ -17,7 +17,7 @@ partition `reference_faces = (rᵇ, rᵗ)`, and the height of the reference node
 where `zᵗⁿ` and `zᵇⁿ` are the heights of the top and base interfaces of the column, whose thickness is `zᵗⁿ - zᵇⁿ`.
 `zᵗ⁻` and `zᵇ⁻` hold the interfaces at the start of the step.
 """
-struct SeaIceColumnDiscretization{CF, CC, DF, DC, H} <: AbstractVerticalCoordinate
+struct SeaIceVerticalDiscretization{CF, CC, DF, DC, H} <: AbstractVerticalCoordinate
     cᵃᵃᶠ :: CF
     cᵃᵃᶜ :: CC
     Δᵃᵃᶠ :: DF
@@ -28,20 +28,20 @@ struct SeaIceColumnDiscretization{CF, CC, DF, DC, H} <: AbstractVerticalCoordina
      zᵇ⁻ :: H
 end
 
-function SeaIceColumnDiscretization(reference_faces)
-    return SeaIceColumnDiscretization(reference_faces, reference_faces, nothing, nothing, nothing, nothing, nothing, nothing)
+function SeaIceVerticalDiscretization(reference_faces)
+    return SeaIceVerticalDiscretization(reference_faces, reference_faces, nothing, nothing, nothing, nothing, nothing, nothing)
 end
 
-function Grids.validate_dimension_specification(T, ξ::SeaIceColumnDiscretization, dir, N, FT)
+function Grids.validate_dimension_specification(T, ξ::SeaIceVerticalDiscretization, dir, N, FT)
     cᵃᵃᶠ = Grids.validate_dimension_specification(T, ξ.cᵃᵃᶠ, dir, N, FT)
     cᵃᵃᶜ = Grids.validate_dimension_specification(T, ξ.cᵃᵃᶜ, dir, N, FT)
-    return SeaIceColumnDiscretization(cᵃᵃᶠ, cᵃᵃᶜ, ξ.Δᵃᵃᶠ, ξ.Δᵃᵃᶜ, ξ.zᵗⁿ, ξ.zᵇⁿ, ξ.zᵗ⁻, ξ.zᵇ⁻)
+    return SeaIceVerticalDiscretization(cᵃᵃᶠ, cᵃᵃᶜ, ξ.Δᵃᵃᶠ, ξ.Δᵃᵃᶜ, ξ.zᵗⁿ, ξ.zᵇⁿ, ξ.zᵗ⁻, ξ.zᵇ⁻)
 end
 
-Adapt.@adapt_structure SeaIceColumnDiscretization
+Adapt.@adapt_structure SeaIceVerticalDiscretization
 
-function Grids.generate_coordinate(FT, topology, size, halo, coordinate::SeaIceColumnDiscretization, coordinate_name, dim::Int, arch)
-    dim == 3 && coordinate_name == :z || throw(ArgumentError("SeaIceColumnDiscretization is supported only for the z-coordinate"))
+function Grids.generate_coordinate(FT, topology, size, halo, coordinate::SeaIceVerticalDiscretization, coordinate_name, dim::Int, arch)
+    dim == 3 && coordinate_name == :z || throw(ArgumentError("SeaIceVerticalDiscretization is supported only for the z-coordinate"))
 
     Nx, Ny, Nz = size
     Hx, Hy, Hz = halo
@@ -59,12 +59,12 @@ function Grids.generate_coordinate(FT, topology, size, halo, coordinate::SeaIceC
     fill!(zᵇⁿ, zero(FT)); fill!(zᵇ⁻, zero(FT))
     fill!(zᵗⁿ, convert(FT, Lr)); fill!(zᵗ⁻, convert(FT, Lr))
 
-    coordinate = SeaIceColumnDiscretization(rᵃᵃᶠ, rᵃᵃᶜ, Δrᵃᵃᶠ, Δrᵃᵃᶜ, zᵗⁿ, zᵇⁿ, zᵗ⁻, zᵇ⁻)
+    coordinate = SeaIceVerticalDiscretization(rᵃᵃᶠ, rᵃᵃᶜ, Δrᵃᵃᶠ, Δrᵃᵃᶜ, zᵗⁿ, zᵇⁿ, zᵗ⁻, zᵇ⁻)
 
     return Lr, coordinate
 end
 
-const SeaIceColumnUnderlyingGrid = AbstractUnderlyingGrid{<:Any, <:Any, <:Any, <:Bounded, <:SeaIceColumnDiscretization}
+const SeaIceColumnUnderlyingGrid = AbstractUnderlyingGrid{<:Any, <:Any, <:Any, <:Bounded, <:SeaIceVerticalDiscretization}
 const SeaIceColumnGrid = Union{SeaIceColumnUnderlyingGrid,
                                ImmersedBoundaryGrid{<:Any, <:Any, <:Any, <:Any, <:SeaIceColumnUnderlyingGrid}}
 

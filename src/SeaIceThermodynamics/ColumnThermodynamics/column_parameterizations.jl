@@ -21,22 +21,30 @@ struct PrognosticBulkSalinity end
 @inline convert_parameter(::Type{FT}, value) where FT = value
 
 """
-    MaykutUntersteinerConductivity([FT=Oceananigans.defaults.FloatType; kwargs...])
+    BrinePocketConductivity([FT=Oceananigans.defaults.FloatType; fresh_ice_conductivity=2.03, salinity_coefficient=0.13,
+                             minimum_conductivity=0.10])
 
-CICE/Icepack BL99 `conduct = "MU71"` thermal conductivity closure.
+Thermal conductivity of fresh ice lowered by brine pockets (Maykut and Untersteiner, 1971),
+
+```math
+k = \\max \\left( k_0 + β \\frac{S}{T}, k_{min} \\right),
+```
+
+where ``k_0`` is `fresh_ice_conductivity`, ``β`` is `salinity_coefficient`, ``k_{min}`` is `minimum_conductivity`,
+``S`` is the bulk salinity, and ``T`` the temperature in °C. This is the CICE/Icepack BL99 `conduct = "MU71"` closure.
 """
-struct MaykutUntersteinerConductivity{FT}
+struct BrinePocketConductivity{FT}
     fresh_ice_conductivity :: FT
     salinity_coefficient :: FT
     minimum_conductivity :: FT
 end
 
-function MaykutUntersteinerConductivity(FT::DataType=Oceananigans.defaults.FloatType; fresh_ice_conductivity = 2.03, salinity_coefficient = 0.13,
-                                        minimum_conductivity = 0.10)
-    return MaykutUntersteinerConductivity{FT}(fresh_ice_conductivity, salinity_coefficient, minimum_conductivity)
+function BrinePocketConductivity(FT::DataType=Oceananigans.defaults.FloatType; fresh_ice_conductivity = 2.03, salinity_coefficient = 0.13,
+                                 minimum_conductivity = 0.10)
+    return BrinePocketConductivity{FT}(fresh_ice_conductivity, salinity_coefficient, minimum_conductivity)
 end
 
-Base.summary(::MaykutUntersteinerConductivity) = "MaykutUntersteinerConductivity"
+Base.summary(::BrinePocketConductivity) = "BrinePocketConductivity"
 
 """
     BubblyBrineConductivity([FT=Oceananigans.defaults.FloatType; kwargs...])
@@ -58,7 +66,7 @@ Base.summary(::BubblyBrineConductivity) = "BubblyBrineConductivity"
 
 @inline ice_thermal_conductivity(conductivity::Number, T, S) = conductivity
 
-@inline function ice_thermal_conductivity(conductivity::MaykutUntersteinerConductivity, T, S)
+@inline function ice_thermal_conductivity(conductivity::BrinePocketConductivity, T, S)
     T⁻ = min(T, - oftype(T, 1e-11)) # keeps S / T finite as T → 0
     K = conductivity.fresh_ice_conductivity + conductivity.salinity_coefficient * S / T⁻
     return max(K, conductivity.minimum_conductivity)
@@ -121,8 +129,9 @@ struct NoShortwaveAbsorption end
 """
     ExponentialShortwaveAbsorption([FT=Oceananigans.defaults.FloatType; surface_transmission=0, attenuation_scale=1])
 
-Beer-law shortwave closure. `surface_transmission` is the shortwave flux transmitted through the top face
-and `attenuation_scale` the vertical e-folding length.
+Beer-law shortwave closure. `surface_transmission` is the magnitude of the downward shortwave flux transmitted
+through the top face and `attenuation_scale` the vertical e-folding length. The face shortwave flux is upward-positive,
+like every column energy flux, and therefore negative.
 """
 struct ExponentialShortwaveAbsorption{T, L}
     surface_transmission :: T
