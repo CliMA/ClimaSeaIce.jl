@@ -27,10 +27,6 @@ if TEST_GROUP == "all" || TEST_GROUP == "enthalpy"
     end
 end
 
-if TEST_GROUP in ("all", "timestepping", "cubed_sphere")
-    include("test_cubed_sphere.jl")
-end
-
 if TEST_GROUP == "all" || TEST_GROUP == "advection"
     include("test_sea_ice_advection.jl")
 end
@@ -48,6 +44,7 @@ if TEST_GROUP == "all" || TEST_GROUP == "timestepping"
     include("test_free_surface_term.jl")
     include("test_boundary_time_series.jl")
     include("test_open_boundary_reservoir.jl")
+    include("test_cubed_sphere.jl")
 end
 
 if TEST_GROUP == "all" || TEST_GROUP == "vertical_grid"
