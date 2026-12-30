@@ -167,12 +167,10 @@ function SeaIceModel(grid;
     bc_tuple = Tuple(default_sea_ice_boundary_conditions(grid, name) for name in field_names)
     default_boundary_conditions = NamedTuple{field_names}(bc_tuple)
 
-    # Then we merge specified, embedded, and default boundary conditions. Specified boundary conditions
-    # have precedence, followed by embedded, followed by default.
+    # Then we merge specified, embedded, and default boundary conditions.
     boundary_conditions = merge(default_boundary_conditions, boundary_conditions)
 
-    # Extend the halos for the velocity fields if the dynamics is
-    # an split explicit momentum equation on a Distributed grid
+    # Extend the halos for the velocity fields if the dynamics need it.
     velocity_grid = isnothing(velocities) ? maybe_extended_grid(dynamics, grid) : velocities.u.grid
 
     # Boundary conditions that store halo-sized data must be built on the grid their field lives on
