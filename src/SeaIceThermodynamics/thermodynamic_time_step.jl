@@ -12,7 +12,7 @@ function thermodynamic_time_step!(model, ice_thermodynamics::SlabThermodynamics,
     arch = architecture(grid)
     Δt = kernel_time_step(arch, grid, Δt)
 
-    launch!(arch, grid, :xy,
+    @apply_regionally launch!(arch, grid, :xy,
             _ice_thermodynamic_time_step!,
             model.ice_thickness,
             model.ice_concentration,
@@ -40,7 +40,7 @@ function thermodynamic_time_step!(model,
     arch = architecture(grid)
     Δt = kernel_time_step(arch, grid, Δt)
 
-    launch!(arch, grid, :xy,
+    @apply_regionally launch!(arch, grid, :xy,
             _layered_thermodynamic_time_step!,
             model.ice_thickness,
             model.ice_concentration,

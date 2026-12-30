@@ -2,6 +2,9 @@ using Adapt
 using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: ZeroField, compute!, interior
 using Oceananigans.Grids: halo_size
+using Oceananigans.Utils: @apply_regionally
+
+using ..ClimaSeaIce: fill_horizontal_vector_halo_regions!
 
 # Default no-op implicit stress coefficients for stress types without
 # an implicit component.
@@ -49,18 +52,37 @@ extended_external_variable(src, grid) = src
 function extended_external_variable(src::Field, grid)
     grids_match(src, grid) && return src
     field = Field{Oceananigans.location(src)...}(grid; boundary_conditions = src.boundary_conditions, indices = src.indices)
-    interior(field) .= interior(src)
+    refresh_external_field!(field, src)
     return field
 end
 
 # Refresh an extended external field from its source, then fill its halo.
 function refresh_and_fill_external_field!(dst::Field, src)
-    interior(dst) .= interior(src)
+    refresh_external_field!(dst, src)
     fill_halo_regions!(dst)
     return nothing
 end
 
 refresh_and_fill_external_field!(::ZeroField, ::ZeroField) = nothing
+
+refresh_external_field!(dst, src) = @apply_regionally copy_interior!(dst, src)
+copy_interior!(dst, src) = (interior(dst) .= interior(src); nothing)
+
+# Refresh the extended components of an external horizontal vector and fill their halos together
+function refresh_and_fill_external_vector!(u, v, u₀, v₀)
+    u === u₀ || refresh_external_field!(u, u₀)
+    v === v₀ || refresh_external_field!(v, v₀)
+    (u === u₀ && v === v₀) || fill_external_vector_halo_regions!(u, v)
+    return nothing
+end
+
+fill_external_vector_halo_regions!(u::Field, v::Field) = fill_horizontal_vector_halo_regions!(u, v)
+
+function fill_external_vector_halo_regions!(u, v)
+    u isa Field && fill_halo_regions!(u)
+    v isa Field && fill_halo_regions!(v)
+    return nothing
+end
 
 materialize_stress(stress, grid) = extended_external_variable(stress, grid)
 
@@ -76,8 +98,7 @@ update_external_stress!(stress, grid) = nothing
 function update_external_stress!(stress::NamedTuple, grid)
     compute!(stress.u)
     compute!(stress.v)
-    stress.u isa Field && fill_halo_regions!(stress.u)
-    stress.v isa Field && fill_halo_regions!(stress.v)
+    fill_external_vector_halo_regions!(stress.u, stress.v)
     return nothing
 end
 
@@ -98,7 +119,7 @@ extended_surface_height(::ZeroField, grid) = ZeroField(eltype(grid))
 function extended_surface_height(η₀::Field, grid)
     Oceananigans.location(η₀) === (Center, Center, Nothing) && grids_match(η₀, grid) && return η₀
     η = Field{Center, Center, Nothing}(grid)
-    interior(η) .= interior(η₀)
+    refresh_external_field!(η, η₀)
     fill_halo_regions!(η)
     return η
 end
@@ -181,8 +202,7 @@ Adapt.adapt_structure(to, τ::SemiImplicitStress) =
 function update_external_stress!(τ::SemiImplicitStress, grid)
     compute!(τ.uₑ₀)
     compute!(τ.vₑ₀)
-    τ.uₑ === τ.uₑ₀ || refresh_and_fill_external_field!(τ.uₑ, τ.uₑ₀)
-    τ.vₑ === τ.vₑ₀ || refresh_and_fill_external_field!(τ.vₑ, τ.vₑ₀)
+    refresh_and_fill_external_vector!(τ.uₑ, τ.vₑ, τ.uₑ₀, τ.vₑ₀)
     return nothing
 end
 
