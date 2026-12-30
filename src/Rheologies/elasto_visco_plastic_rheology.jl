@@ -6,7 +6,7 @@ using Oceananigans.Grids: AbstractGrid, Flat, topology, halo_size
 using Oceananigans.MultiRegion: ConformalCubedSphereGridOfSomeKind
 using Oceananigans.Utils: @apply_regionally, worksize
 
-using ClimaSeaIce: default_sea_ice_boundary_conditions, fill_symmetric_tensor_halo_regions!
+using ClimaSeaIce: default_sea_ice_boundary_conditions, fill_stress_halo_regions!
 
 ## The equations are solved in an iterative form following the EVP rheology of
 ## Kimmritz et al. (2017); doi: 10.1016/j.ocemod.2017.05.006
@@ -309,7 +309,7 @@ end
 end
 
 function finalize_rheology!(fields, ::ElastoViscoPlasticRheology)
-    fill_symmetric_tensor_halo_regions!(fields.σ₁₁, fields.σ₂₂, fields.σ₁₂; async=true)
+    fill_stress_halo_regions!(fields.σ₁₁, fields.σ₂₂, fields.σ₁₂; async=true)
     return nothing
 end
 

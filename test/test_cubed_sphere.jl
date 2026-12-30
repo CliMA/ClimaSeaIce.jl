@@ -41,7 +41,7 @@ using ClimaSeaIce.SeaIceThermodynamics: snow_slab_thermodynamics
 
         fill_halo_regions!(a₁, a₂; signed = true)
         fill_halo_regions!(b₁, b₂; signed = true)
-        ClimaSeaIce.fill_symmetric_tensor_halo_regions!(σ₁₁, σ₂₂, σ₁₂)
+        ClimaSeaIce.fill_stress_halo_regions!(σ₁₁, σ₂₂, σ₁₂)
 
         for r in 1:6
             for i in vcat(1-Hc:0, Nc+1:Nc+Hc), j in 1:Nc

@@ -158,8 +158,8 @@ const CubedSphereShearStress  = CubedSphereField{<:Face, <:Face}
 fill_horizontal_vector_halo_regions!(u::CubedSphereXComponent, v::CubedSphereYComponent, args...; kwargs...) =
     fill_halo_regions!(u, v, args...; signed = true, kwargs...)
 
-function fill_symmetric_tensor_halo_regions!(σ₁₁::CubedSphereNormalStress, σ₂₂::CubedSphereNormalStress,
-                                             σ₁₂::CubedSphereShearStress, args...; kwargs...)
+function fill_stress_halo_regions!(σ₁₁::CubedSphereNormalStress, σ₂₂::CubedSphereNormalStress,
+                                   σ₁₂::CubedSphereShearStress, args...; kwargs...)
     fill_halo_regions!(σ₁₁, σ₂₂, args...; signed = false, kwargs...)
     fill_halo_regions!(σ₁₂, args...; signed = true, kwargs...)
     return nothing
@@ -168,7 +168,7 @@ end
 fill_substep_stress_halo_regions!(fields, rheology, grid) = nothing
 
 function fill_substep_stress_halo_regions!(fields, ::ElastoViscoPlasticRheology, ::ConformalCubedSphereGridOfSomeKind)
-    fill_symmetric_tensor_halo_regions!(fields.σ₁₁, fields.σ₂₂, fields.σ₁₂)
+    fill_stress_halo_regions!(fields.σ₁₁, fields.σ₂₂, fields.σ₁₂)
     fill_halo_regions!(fields.α)
     return nothing
 end

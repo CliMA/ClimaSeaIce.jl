@@ -84,7 +84,7 @@ function fill_horizontal_vector_halo_regions!(u, v, args...; kwargs...)
     return nothing
 end
 
-function fill_symmetric_tensor_halo_regions!(σ₁₁, σ₂₂, σ₁₂, args...; kwargs...)
+function fill_stress_halo_regions!(σ₁₁, σ₂₂, σ₁₂, args...; kwargs...)
     fill_halo_regions!(σ₁₁, args...; kwargs...)
     fill_halo_regions!(σ₁₂, args...; kwargs...)
     fill_halo_regions!(σ₂₂, args...; kwargs...)
