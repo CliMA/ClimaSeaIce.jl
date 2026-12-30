@@ -43,6 +43,7 @@ if TEST_GROUP == "all" || TEST_GROUP == "timestepping"
     include("test_time_stepping.jl")
     include("test_free_surface_term.jl")
     include("test_boundary_time_series.jl")
+    include("test_open_boundary_reservoir.jl")
 end
 
 if TEST_GROUP == "all" || TEST_GROUP == "vertical_grid"
@@ -64,6 +65,10 @@ end
 if TEST_GROUP == "all" || TEST_GROUP == "energy_conservation"
     include("test_energy_conservation.jl")
     include("test_rheology_energy_budget.jl")
+end
+
+if TEST_GROUP == "all" || TEST_GROUP == "column_energy"
+    include("test_column_energy_thermodynamics.jl")
 end
 
 if TEST_GROUP == "all" || TEST_GROUP == "netcdf"
