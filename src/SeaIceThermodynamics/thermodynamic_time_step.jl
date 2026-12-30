@@ -12,21 +12,21 @@ function thermodynamic_time_step!(model, ice_thermodynamics::SlabThermodynamics,
     arch = architecture(grid)
     Δt = kernel_time_step(arch, grid, Δt)
 
-    launch!(arch, grid, :xy,
-            _ice_thermodynamic_time_step!,
-            model.ice_thickness,
-            model.ice_concentration,
-            grid, Δt,
-            model.clock,
-            model.ice_consolidation_thickness,
-            ice_thermodynamics,
-            model.phase_transitions,
-            model.sea_ice_density,
-            model.external_heat_fluxes.top,
-            model.external_heat_fluxes.bottom,
-            model.sublimation,
-            model.mass_fluxes,
-            fields(model))
+    @apply_regionally launch!(arch, grid, :xy,
+                              _ice_thermodynamic_time_step!,
+                              model.ice_thickness,
+                              model.ice_concentration,
+                              grid, Δt,
+                              model.clock,
+                              model.ice_consolidation_thickness,
+                              ice_thermodynamics,
+                              model.phase_transitions,
+                              model.sea_ice_density,
+                              model.external_heat_fluxes.top,
+                              model.external_heat_fluxes.bottom,
+                              model.sublimation,
+                              model.mass_fluxes,
+                              fields(model))
 
     return nothing
 end
@@ -40,25 +40,25 @@ function thermodynamic_time_step!(model,
     arch = architecture(grid)
     Δt = kernel_time_step(arch, grid, Δt)
 
-    launch!(arch, grid, :xy,
-            _layered_thermodynamic_time_step!,
-            model.ice_thickness,
-            model.ice_concentration,
-            grid, Δt,
-            model.clock,
-            model.ice_consolidation_thickness,
-            ice_thermodynamics,
-            snow_thermodynamics,
-            model.phase_transitions,
-            model.sea_ice_density,
-            model.snow_density,
-            model.external_heat_fluxes.top,
-            model.external_heat_fluxes.bottom,
-            model.snow_thickness,
-            model.snowfall,
-            model.sublimation,
-            model.mass_fluxes,
-            fields(model))
+    @apply_regionally launch!(arch, grid, :xy,
+                              _layered_thermodynamic_time_step!,
+                              model.ice_thickness,
+                              model.ice_concentration,
+                              grid, Δt,
+                              model.clock,
+                              model.ice_consolidation_thickness,
+                              ice_thermodynamics,
+                              snow_thermodynamics,
+                              model.phase_transitions,
+                              model.sea_ice_density,
+                              model.snow_density,
+                              model.external_heat_fluxes.top,
+                              model.external_heat_fluxes.bottom,
+                              model.snow_thickness,
+                              model.snowfall,
+                              model.sublimation,
+                              model.mass_fluxes,
+                              fields(model))
 
     return nothing
 end

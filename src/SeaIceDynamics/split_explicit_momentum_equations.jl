@@ -118,113 +118,99 @@ function reset_velocities!(u, v, timestepper::SplitRungeKuttaTimeStepper)
     return nothing
 end
 
-"""
-    time_step_momentum!(model, dynamics::SplitExplicitMomentumEquation, Δt)
-
-function for stepping u and v in the case of _explicit_ solvers.
-The sea-ice momentum equations are characterized by smaller time-scale than
-sea-ice ice_thermodynamics and sea-ice tracer advection, therefore explicit rheologies require
-substepping over a set number of substeps.
-"""
-function time_step_momentum!(model, dynamics::SplitExplicitMomentumEquation, Δt)
-
+# Convert once per region and keep the source arrays alive throughout the substeps.
+function momentum_substep_kernels(model, dynamics, Δt)
     grid = model.velocities.u.grid
     arch = architecture(grid)
 
-    # Unwrap variables
-    rheology      = dynamics.rheology
-    u, v          = model.velocities
-    free_drift    = dynamics.free_drift
-    clock         = model.clock
-    coriolis      = dynamics.coriolis
-    massmin       = dynamics.minimum_mass
-    ℵmin          = dynamics.minimum_concentration
-    u_forcing     = model.forcing.u
-    v_forcing     = model.forcing.v
-    Gu            = model.timestepper.Gⁿ.u
-    Gv            = model.timestepper.Gⁿ.v
+    (; rheology, free_drift, coriolis, minimum_mass, minimum_concentration, basal_stress) = dynamics
+    u, v = model.velocities
+    clock = model.clock
+    substeps = dynamics.solver.substeps
     u_immersed_bc = u.boundary_conditions.immersed
     v_immersed_bc = v.boundary_conditions.immersed
-    top_stress    = dynamics.external_momentum_stresses.top
-    basal_stress  = dynamics.basal_stress
+    top_stress = dynamics.external_momentum_stresses.top
     bottom_stress = dynamics.external_momentum_stresses.bottom
-    model_fields  = merge(dynamics.auxiliaries.fields, model.velocities,
-                       (; h = model.ice_thickness,
-                          ℵ = model.ice_concentration,
-                          ρ = model.sea_ice_density,
-                          free_surface = dynamics.free_surface))
-
-    reset_velocities!(u, v, model.timestepper)
-    initialize_rheology!(model, dynamics.rheology)
-
-    # Refresh the externally-provided stresses / velocities and fill their (extended) halos once per time step.
-    update_external_stress!(top_stress, grid)
-    update_external_stress!(bottom_stress, grid)
-    update_free_surface!(dynamics.free_surface)
+    model_fields = merge(dynamics.auxiliaries.fields, model.velocities,
+                         (; h = model.ice_thickness,
+                            ℵ = model.ice_concentration,
+                            ρ = model.sea_ice_density,
+                            free_surface = dynamics.free_surface))
 
     params = dynamics.solver.kernel_parameters
-
     u_velocity_kernel!, _ = configure_kernel(arch, grid, params, _u_velocity_step!)
     v_velocity_kernel!, _ = configure_kernel(arch, grid, params, _v_velocity_step!)
 
-    substeps = dynamics.solver.substeps
+    u_args = (u, grid, Δt, substeps, rheology, model_fields, free_drift, clock, coriolis,
+              minimum_mass, minimum_concentration, u_immersed_bc, top_stress, bottom_stress, basal_stress, model.forcing.u)
+    v_args = (v, grid, Δt, substeps, rheology, model_fields, free_drift, clock, coriolis,
+              minimum_mass, minimum_concentration, v_immersed_bc, top_stress, bottom_stress, basal_stress, model.forcing.v)
+    stresses_args = (model_fields, grid, rheology, Δt, u_immersed_bc, v_immersed_bc)
+
+    return (; dynamics, u_velocity_kernel!, v_velocity_kernel!,
+              u_args = convert_to_device(arch, u_args),
+              v_args = convert_to_device(arch, v_args),
+              stresses_args = convert_to_device(arch, stresses_args),
+              preserved = (u_args, v_args, stresses_args))
+end
+
+function time_step_momentum!(model, dynamics::SplitExplicitMomentumEquation, Δt)
+    grid = model.velocities.u.grid
+    u, v = model.velocities
+    @apply_regionally reset_velocities!(u, v, model.timestepper)
+    initialize_rheology!(model, dynamics.rheology)
+
+    update_external_stress!(dynamics.external_momentum_stresses.top, grid)
+    update_external_stress!(dynamics.external_momentum_stresses.bottom, grid)
+    update_free_surface!(dynamics.free_surface)
+
+    @apply_regionally kernels = momentum_substep_kernels(model, dynamics, Δt)
+    GC.@preserve kernels substep_momentum!(model, dynamics, kernels)
+    finalize_rheology!(dynamics.auxiliaries.fields, dynamics.rheology)
+    return nothing
+end
+
+# Distributed halo fills need the original grid to identify the communicating boundaries.
+device_halo_arguments(arch, args) = convert_to_device(arch, args)
+device_halo_arguments(::Distributed, args) = args
+
+function substep_momentum!(model, dynamics, kernels)
+    u, v = model.velocities
+    grid = u.grid
+    arch = architecture(grid)
+    model_fields = fields(model)
+    u_halo = fill_halo_arguments(u, grid, model.clock, model_fields)
+    v_halo = fill_halo_arguments(v, grid, model.clock, model_fields)
+
     K = dynamics.solver.halo_exchange_interval
 
-    u_args = (u, grid, Δt, substeps, rheology, model_fields, free_drift, clock, coriolis, massmin, ℵmin, u_immersed_bc, top_stress, bottom_stress, basal_stress, u_forcing)
-    v_args = (v, grid, Δt, substeps, rheology, model_fields, free_drift, clock, coriolis, massmin, ℵmin, v_immersed_bc, top_stress, bottom_stress, basal_stress, v_forcing)
+    GC.@preserve u_halo v_halo begin
+        u_args = device_halo_arguments(arch, u_halo)
+        v_args = device_halo_arguments(arch, v_halo)
+        fill_halo_regions!(u_args...; only_local_halos = true)
+        fill_halo_regions!(v_args...; only_local_halos = true)
 
-    u_fill_halo_args = fill_halo_arguments(u, grid, clock, fields(model))
-    v_fill_halo_args = fill_halo_arguments(v, grid, clock, fields(model))
-    stresses_args    = (model_fields, grid, rheology, Δt, u_immersed_bc, v_immersed_bc)
-
-    GC.@preserve v_args u_args u_fill_halo_args v_fill_halo_args stresses_args begin
-        # We need to timestep ~150 substeps, which means
-        # launching ~1000 very small kernels: we are limited by
-        # latency of argument conversion to GPU-compatible values.
-        # To alleviate this penalty we convert first and then we substep!
-        converted_u_args = convert_to_device(arch, u_args)
-        converted_v_args = convert_to_device(arch, v_args)
-
-        # Do not convert args for fill halo regions if we are in a distributed scenario
-        # (We need to know that we are passing a `DistributedGrid`)
-        if arch isa Distributed
-            converted_u_halo = u_fill_halo_args
-            converted_v_halo = v_fill_halo_args
-        else
-            converted_u_halo = convert_to_device(arch, u_fill_halo_args)
-            converted_v_halo = convert_to_device(arch, v_fill_halo_args)
-        end
-
-        converted_stresses_args = convert_to_device(arch, stresses_args)
-
-        fill_halo_regions!(converted_u_halo...; only_local_halos = true)
-        fill_halo_regions!(converted_v_halo...; only_local_halos = true)
-
-        for substep in 1 : substeps
-            # The extended halos are valid for `K` substeps after an exchange
+        for substep in 1:dynamics.solver.substeps
+            # The extended halos are valid for K substeps after each exchange.
             if substep > 1 && mod(substep - 1, K) == 0
-                exchange_halos!(grid, converted_u_halo, converted_v_halo, dynamics.auxiliaries.fields, rheology)
+                exchange_halos!(grid, u_args, v_args, dynamics.auxiliaries.fields, dynamics.rheology)
             end
 
-            # Compute stresses! depending on the particular rheology implementation
-            compute_stresses!(dynamics, converted_stresses_args...)
+            compute_stresses!(dynamics, kernels.stresses_args...)
 
-            # Alternating leap-frog.
             if iseven(substep)
-                u_velocity_kernel!(converted_u_args...)
-                fill_halo_regions!(converted_u_halo...; only_local_halos = true)
-                v_velocity_kernel!(converted_v_args...)
-                fill_halo_regions!(converted_v_halo...; only_local_halos = true)
+                kernels.u_velocity_kernel!(kernels.u_args...)
+                fill_halo_regions!(u_args...; only_local_halos = true)
+                kernels.v_velocity_kernel!(kernels.v_args...)
+                fill_halo_regions!(v_args...; only_local_halos = true)
             else
-                v_velocity_kernel!(converted_v_args...)
-                fill_halo_regions!(converted_v_halo...; only_local_halos = true)
-                u_velocity_kernel!(converted_u_args...)
-                fill_halo_regions!(converted_u_halo...; only_local_halos = true)
+                kernels.v_velocity_kernel!(kernels.v_args...)
+                fill_halo_regions!(v_args...; only_local_halos = true)
+                kernels.u_velocity_kernel!(kernels.u_args...)
+                fill_halo_regions!(u_args...; only_local_halos = true)
             end
         end
     end
-
-    finalize_rheology!(model_fields, rheology)
 
     return nothing
 end
