@@ -7,15 +7,12 @@
 ##### into the receiving panel's basis.
 #####
 
-using Oceananigans.Architectures: convert_to_device
 using Oceananigans.MultiRegion: MultiRegionGrids, ConformalCubedSphereGridOfSomeKind, CubedSphereField
-using Oceananigans.Utils: Utils, @regional, getregion, _getregion, configure_kernel
+using Oceananigans.Utils: Utils, @regional, getregion, _getregion, Iterate
 
-using .Rheologies: Auxiliaries, ElastoViscoPlasticRheology, compute_stresses!, initialize_rheology!, finalize_rheology!
+using .Rheologies: Auxiliaries, ElastoViscoPlasticRheology, compute_stresses!
 using .SeaIceDynamics: SeaIceDynamics, SeaIceMomentumEquation, SemiImplicitStress, StressBalanceFreeDrift,
-                       SplitExplicitMomentumEquation, ExplicitMomentumEquation, AbstractFreeDriftDynamics,
-                       _u_velocity_step!, _v_velocity_step!, reset_velocities!, update_external_stress!,
-                       update_free_surface!
+                       ExplicitMomentumEquation, AbstractFreeDriftDynamics
 using .SeaIceThermodynamics: SlabThermodynamics, ConductiveFlux, IceSnowConductiveFlux
 using .SeaIceThermodynamics.HeatBoundaryConditions: FluxFunction, PrescribedTemperature, IceWaterThermalEquilibrium
 
@@ -48,87 +45,33 @@ const MultiRegionSeaIceModel = SeaIceModel{<:MultiRegionGrids}
 ##### and the velocity halos are filled across the regions after every update.
 #####
 
-# The device-converted kernels and arguments of the substeps of one region
-function regional_momentum_substeps(model, dynamics, Δt)
-    grid = model.velocities.u.grid
-    arch = architecture(grid)
-
-    rheology      = dynamics.rheology
-    u, v          = model.velocities
-    free_drift    = dynamics.free_drift
-    clock         = model.clock
-    coriolis      = dynamics.coriolis
-    massmin       = dynamics.minimum_mass
-    ℵmin          = dynamics.minimum_concentration
-    u_forcing     = model.forcing.u
-    v_forcing     = model.forcing.v
-    u_immersed_bc = u.boundary_conditions.immersed
-    v_immersed_bc = v.boundary_conditions.immersed
-    top_stress    = dynamics.external_momentum_stresses.top
-    basal_stress  = dynamics.basal_stress
-    bottom_stress = dynamics.external_momentum_stresses.bottom
-    substeps      = dynamics.solver.substeps
-    model_fields  = merge(dynamics.auxiliaries.fields, model.velocities,
-                          (; h = model.ice_thickness,
-                             ℵ = model.ice_concentration,
-                             ρ = model.sea_ice_density,
-                             free_surface = dynamics.free_surface))
-
-    params = dynamics.solver.kernel_parameters
-    u_velocity_kernel!, _ = configure_kernel(arch, grid, params, _u_velocity_step!)
-    v_velocity_kernel!, _ = configure_kernel(arch, grid, params, _v_velocity_step!)
-
-    u_args = (u, grid, Δt, substeps, rheology, model_fields, free_drift, clock, coriolis, massmin, ℵmin, u_immersed_bc, top_stress, bottom_stress, basal_stress, u_forcing)
-    v_args = (v, grid, Δt, substeps, rheology, model_fields, free_drift, clock, coriolis, massmin, ℵmin, v_immersed_bc, top_stress, bottom_stress, basal_stress, v_forcing)
-    stresses_args = (model_fields, grid, rheology, Δt, u_immersed_bc, v_immersed_bc)
-
-    return (; dynamics, u_velocity_kernel!, v_velocity_kernel!,
-              u_args = convert_to_device(arch, u_args),
-              v_args = convert_to_device(arch, v_args),
-              stresses_args = convert_to_device(arch, stresses_args),
-              preserved = (u_args, v_args, stresses_args))
-end
-
-function SeaIceDynamics.time_step_momentum!(model::MultiRegionSeaIceModel, dynamics::SplitExplicitMomentumEquation, Δt)
-    grid  = model.velocities.u.grid
-    u, v  = model.velocities
+function SeaIceDynamics.substep_momentum!(model::MultiRegionSeaIceModel, dynamics, kernels::MultiRegionObject)
+    u, v = model.velocities
+    grid = u.grid
     clock = model.clock
-
-    @apply_regionally reset_velocities!(u, v, model.timestepper)
-    initialize_rheology!(model, dynamics.rheology)
-
-    update_external_stress!(dynamics.external_momentum_stresses.top, grid)
-    update_external_stress!(dynamics.external_momentum_stresses.bottom, grid)
-    update_free_surface!(dynamics.free_surface)
-
-    panels = map(r -> regional_momentum_substeps(getregion(model, r), getregion(dynamics, r), Δt), Tuple(Utils.regions(grid)))
+    panels = kernels.regional_objects
     model_fields = fields(model)
+    fill_horizontal_vector_halo_regions!(u, v, clock, model_fields)
 
-    GC.@preserve panels begin
-        fill_horizontal_vector_halo_regions!(u, v, clock, model_fields)
+    for substep in 1:dynamics.solver.substeps
+        for p in panels
+            compute_stresses!(p.dynamics, p.stresses_args...)
+        end
+        fill_substep_stress_halo_regions!(dynamics.auxiliaries.fields, dynamics.rheology, grid)
 
-        for substep in 1:dynamics.solver.substeps
-            for p in panels
-                compute_stresses!(p.dynamics, p.stresses_args...)
-            end
-            fill_substep_stress_halo_regions!(dynamics.auxiliaries.fields, dynamics.rheology, grid)
-
-            # Alternating leap-frog, as on a single region
-            if iseven(substep)
-                foreach(p -> p.u_velocity_kernel!(p.u_args...), panels)
-                fill_horizontal_vector_halo_regions!(u, v, clock, model_fields)
-                foreach(p -> p.v_velocity_kernel!(p.v_args...), panels)
-                fill_horizontal_vector_halo_regions!(u, v, clock, model_fields)
-            else
-                foreach(p -> p.v_velocity_kernel!(p.v_args...), panels)
-                fill_horizontal_vector_halo_regions!(u, v, clock, model_fields)
-                foreach(p -> p.u_velocity_kernel!(p.u_args...), panels)
-                fill_horizontal_vector_halo_regions!(u, v, clock, model_fields)
-            end
+        # Alternating leap-frog, as on a single region
+        if iseven(substep)
+            foreach(p -> p.u_velocity_kernel!(p.u_args...), panels)
+            fill_horizontal_vector_halo_regions!(u, v, clock, model_fields)
+            foreach(p -> p.v_velocity_kernel!(p.v_args...), panels)
+            fill_horizontal_vector_halo_regions!(u, v, clock, model_fields)
+        else
+            foreach(p -> p.v_velocity_kernel!(p.v_args...), panels)
+            fill_horizontal_vector_halo_regions!(u, v, clock, model_fields)
+            foreach(p -> p.u_velocity_kernel!(p.u_args...), panels)
+            fill_horizontal_vector_halo_regions!(u, v, clock, model_fields)
         end
     end
-
-    finalize_rheology!(dynamics.auxiliaries.fields, dynamics.rheology)
 
     return nothing
 end
@@ -158,11 +101,43 @@ const CubedSphereShearStress  = CubedSphereField{<:Face, <:Face}
 fill_horizontal_vector_halo_regions!(u::CubedSphereXComponent, v::CubedSphereYComponent, args...; kwargs...) =
     fill_halo_regions!(u, v, args...; signed = true, kwargs...)
 
+# External velocities on the ice grid still need to be rotated across panel seams.
+SeaIceDynamics.fill_shared_velocity_halos!(u::CubedSphereXComponent, v::CubedSphereYComponent) =
+    fill_horizontal_vector_halo_regions!(u, v)
+
+# Older Oceananigans accepts arbitrary keywords but ignores `signed` on a single face-face field.
+const supports_signed_shear = :signed in Base.kwarg_decl(which(fill_halo_regions!, Tuple{CubedSphereShearStress}))
+
 function fill_stress_halo_regions!(σ₁₁::CubedSphereNormalStress, σ₂₂::CubedSphereNormalStress,
                                    σ₁₂::CubedSphereShearStress, args...; kwargs...)
     fill_halo_regions!(σ₁₁, σ₂₂, args...; signed = false, kwargs...)
     fill_halo_regions!(σ₁₂, args...; signed = true, kwargs...)
+    if !supports_signed_shear
+        panels = Iterate(Utils.regions(σ₁₂.grid))
+        @apply_regionally rotate_shear_halos!(σ₁₂, panels)
+    end
     return nothing
+end
+
+# Only quarter-turn seams reverse the shear. Even panels transpose the odd-panel pattern.
+function rotate_shear_halos!(σ₁₂, panel)
+    N = size(σ₁₂.grid, 1)
+    H = halo_size(σ₁₂.grid)[1]
+    launch!(architecture(σ₁₂.grid), σ₁₂.grid, (N+1, H), _rotate_shear_halos!, σ₁₂, N, isodd(panel))
+    return nothing
+end
+
+@kernel function _rotate_shear_halos!(σ₁₂, N, odd)
+    i, h = @index(Global, NTuple)
+    # West edge, north edge and the southern extension of the east edge on odd panels.
+    x = ifelse(odd, 1-h, i)
+    y = ifelse(odd, i, 1-h)
+    a = min(i+1, N+1)
+    b = ifelse(i == N+1, 1-h, N+h)
+    # The north fill overwrites the northeast vertex of even panels without a rotation.
+    sign = ifelse(!odd & (i == N) & (h == 1), 1, -1)
+    @inbounds σ₁₂[x, y, 1] *= -1
+    @inbounds σ₁₂[ifelse(odd, a, b), ifelse(odd, b, a), 1] *= sign
 end
 
 fill_substep_stress_halo_regions!(fields, rheology, grid) = nothing

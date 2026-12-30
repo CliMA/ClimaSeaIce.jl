@@ -399,11 +399,12 @@ function Oceananigans.TimeSteppers.update_state!(model::SIM, callbacks=[])
 
     Nz = size(model.grid, 3)
 
-    foreach(prognostic_fields(model)) do field
+    prognostics = prognostic_fields(model)
+    foreach(prognostics) do field
         apply_regionally!(mask_immersed_field_xy!, field; k=Nz)
     end
 
-    fill_prognostic_halo_regions!(prognostic_fields(model), model.clock, fields(model))
+    fill_prognostic_halo_regions!(prognostics, model.clock, fields(model))
 
     apply_regionally!(mask_immersed_field_xy!, model.mass_fluxes.thermodynamics.ice;   k=Nz)
     apply_regionally!(mask_immersed_field_xy!, model.mass_fluxes.thermodynamics.snow;  k=Nz)
@@ -415,14 +416,14 @@ end
 
 # The velocity components are filled together, so that grids whose regions have different bases can rotate them
 function fill_prognostic_halo_regions!(prognostic_fields, clock, model_fields)
-    if haskey(prognostic_fields, :u) && haskey(prognostic_fields, :v)
+    paired = haskey(prognostic_fields, :u) && haskey(prognostic_fields, :v)
+    if paired
         fill_horizontal_vector_halo_regions!(prognostic_fields.u, prognostic_fields.v, clock, model_fields)
     end
 
-    for name in keys(prognostic_fields)
-        name === :u && haskey(prognostic_fields, :v) && continue
-        name === :v && haskey(prognostic_fields, :u) && continue
-        fill_halo_regions!(prognostic_fields[name], clock, model_fields)
+    for (name, field) in pairs(prognostic_fields)
+        paired && name in (:u, :v) && continue
+        fill_halo_regions!(field, clock, model_fields)
     end
 
     return nothing

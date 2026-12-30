@@ -100,8 +100,13 @@ using ClimaSeaIce.SeaIceThermodynamics: snow_slab_thermodynamics
 
         set!(model, h = (λ, φ) -> φ > 50 ? 1.5 : 0.0, ℵ = (λ, φ) -> φ > 50 ? 0.8 : 0.0)
 
-        for _ in 1:3
+        # A quarter turn on the west edge of panel 1 maps (uₒ, vₒ) to (vₒ, -uₒ).
+        for speed in (0.1, 0.2, 0.0)
+            set!(uₒ, speed)
+            set!(vₒ, 2speed)
             time_step!(model, 60.0)
+            @test getregion(uₒ, 1)[0, 2, 1] == 2speed
+            @test getregion(vₒ, 1)[0, 2, 1] == -speed
         end
 
         max_u = 0.0

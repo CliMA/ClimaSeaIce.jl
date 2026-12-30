@@ -66,13 +66,20 @@ end
 refresh_and_fill_external_field!(::ZeroField, ::ZeroField) = nothing
 
 refresh_external_field!(dst, src) = @apply_regionally copy_interior!(dst, src)
-copy_interior!(dst, src) = (interior(dst) .= interior(src); nothing)
 
-# Refresh the extended components of an external horizontal vector and fill their halos together
+function copy_interior!(dst, src)
+    interior(dst) .= interior(src)
+    return nothing
+end
+
+# Shared source fields normally have their halos maintained by the external model.
+fill_shared_velocity_halos!(u, v) = nothing
+
 function refresh_and_fill_external_vector!(u, v, u₀, v₀)
+    u === u₀ && v === v₀ && return fill_shared_velocity_halos!(u, v)
     u === u₀ || refresh_external_field!(u, u₀)
     v === v₀ || refresh_external_field!(v, v₀)
-    (u === u₀ && v === v₀) || fill_external_vector_halo_regions!(u, v)
+    fill_external_vector_halo_regions!(u, v)
     return nothing
 end
 

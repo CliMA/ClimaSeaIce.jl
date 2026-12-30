@@ -3,7 +3,7 @@ using KernelAbstractions: @kernel, @index
 using Oceananigans.Architectures: architecture
 using Oceananigans.DistributedComputations: synchronize_communication!
 using Oceananigans.Grids: AbstractGrid, Flat, topology, halo_size
-using Oceananigans.MultiRegion: ConformalCubedSphereGridOfSomeKind
+using Oceananigans.OrthogonalSphericalShellGrids: ConformalCubedSpherePanelGridOfSomeKind
 using Oceananigans.Utils: @apply_regionally, worksize
 
 using ClimaSeaIce: default_sea_ice_boundary_conditions, fill_stress_halo_regions!
@@ -139,7 +139,13 @@ function ElastoViscoPlasticRheology(FT::DataType = Oceananigans.defaults.FloatTy
                                       pressure_formulation)
 end
 
-function evp_kernel_parameters(grid, cubed_sphere::Bool=false)
+# Include the outer faces of each panel, but exclude the unfilled corner halo blocks.
+function evp_kernel_parameters(grid::ConformalCubedSpherePanelGridOfSomeKind)
+    Sx, Sy, _ = worksize(grid)
+    return KernelParameters(1:Sx+1, 1:Sy+1)
+end
+
+function evp_kernel_parameters(grid)
     Sx, Sy, _ = worksize(grid)
     TX, TY, _ = topology(grid)
     Hx, Hy, _ = halo_size(grid)
@@ -147,13 +153,6 @@ function evp_kernel_parameters(grid, cubed_sphere::Bool=false)
 
     if single_column_grid
         return KernelParameters(1:1, 1:1)
-    end
-
-    # On cubed-sphere panels, corner halo blocks (e.g. (-Hx+2:0, -Hy+2:0)) are unfilled;
-    # launch over 1:Sx+1, 1:Sy+1 so interior centers and all panel faces (including the two
-    # 3-panel cube vertices) are updated, then fill stress and α halos across panel edges.
-    if cubed_sphere
-        return KernelParameters(1:Sx+1, 1:Sy+1)
     end
 
     # Folded and connected topologies need halo-inclusive launches so the
@@ -184,17 +183,15 @@ function Auxiliaries(r::ElastoViscoPlasticRheology, grid::AbstractGrid)
 
     fields = (; σ₁₁, σ₂₂, σ₁₂, ζᶠᶠᶜ, ζᶜᶜᶜ, Δ, α, uⁿ, vⁿ, P)
 
-    cubed_sphere = grid isa ConformalCubedSphereGridOfSomeKind
-
     # One set of kernels per region of a multi-region grid
-    @apply_regionally kernels = evp_kernels(grid, P, cubed_sphere)
+    @apply_regionally kernels = evp_kernels(grid, P)
 
     return Auxiliaries(fields, kernels)
 end
 
-function evp_kernels(grid, P, cubed_sphere::Bool=false)
+function evp_kernels(grid, P)
     arch       = architecture(grid)
-    parameters = evp_kernel_parameters(grid, cubed_sphere)
+    parameters = evp_kernel_parameters(grid)
 
     _viscosity_kernel! = configure_kernel(arch, grid, parameters, _compute_evp_viscosities!)[1]
     _stresses_kernel!  = configure_kernel(arch, grid, parameters, _compute_evp_stresses!)[1]

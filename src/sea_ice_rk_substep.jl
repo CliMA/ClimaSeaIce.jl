@@ -94,7 +94,7 @@ function Oceananigans.TimeSteppers.rk_substep!(model::RKSeaIceModel, Δτ, callb
     @apply_regionally dynamic_time_step!(model, Δτ)
     @apply_regionally step_boundary_conditions!(prognostic_fields(model), model.clock, fields(model), Δτ)
 
-    @apply_regionally thermodynamic_time_step!(model, model.ice_thermodynamics, model.snow_thermodynamics, Δτ)
+    thermodynamic_time_step!(model, model.ice_thermodynamics, model.snow_thermodynamics, Δτ)
 
     return nothing
 end

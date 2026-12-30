@@ -33,7 +33,7 @@ function Oceananigans.TimeSteppers.time_step!(model::FESeaIceModel, Δt; kwargs.
     @apply_regionally step_boundary_conditions!(prognostic_fields(model), model.clock, fields(model), Δt_kernel)
 
     # Perform the thermodynamic step
-    @apply_regionally thermodynamic_time_step!(model, model.ice_thermodynamics, model.snow_thermodynamics, Δt_kernel)
+    thermodynamic_time_step!(model, model.ice_thermodynamics, model.snow_thermodynamics, Δt_kernel)
 
     tick!(model.clock, Δt)
     update_state!(model)
