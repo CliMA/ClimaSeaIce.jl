@@ -39,7 +39,8 @@ end
 # Functions are evaluated at the normalized height above the ice base, ζ ∈ [0, 1].
 function set_column_field!(field, profile::Function)
     grid = field.grid
-    launch!(architecture(grid), grid, :xyz, _set_column_field!, field, grid, profile)
+    # Every cell, not `:xyz`: an active-cells map would skip cells that can still hold initial ice.
+    launch!(architecture(grid), grid, size(grid), _set_column_field!, field, grid, profile)
     return nothing
 end
 
