@@ -2,9 +2,11 @@
     ColumnEnergyThermodynamics(grid; kwargs...)
 
 One-dimensional column thermodynamics with prognostic internal energy, prescribed or prognostic bulk salinity, and
-diagnostic temperature, liquid fraction, brine salinity, and thermodynamic derivatives.
+diagnostic temperature, liquid fraction, brine salinity, and thermodynamic derivatives. `nonlinear_solver` holds the
+maximum iteration count, the relative energy-change tolerance, and the relaxation of the coupled implicit energy and
+surface solve.
 """
-struct ColumnEnergyThermodynamics{R, SC, ET, ST, SW, BC, F, A, S}
+struct ColumnEnergyThermodynamics{R, SC, ET, ST, SW, BC, F, A, S, N}
     relation :: R
     salinity_closure :: SC
     energy_transport :: ET
@@ -14,6 +16,7 @@ struct ColumnEnergyThermodynamics{R, SC, ET, ST, SW, BC, F, A, S}
     fields :: F
     auxiliary :: A
     solver :: S
+    nonlinear_solver :: N
 end
 
 Base.summary(::ColumnEnergyThermodynamics) = "ColumnEnergyThermodynamics"
@@ -39,7 +42,8 @@ end
 # Functions are evaluated at the normalized height above the ice base, ζ ∈ [0, 1].
 function set_column_field!(field, profile::Function)
     grid = field.grid
-    launch!(architecture(grid), grid, :xyz, _set_column_field!, field, grid, profile)
+    # Every cell, not `:xyz`: an active-cells map would skip cells that can still hold initial ice.
+    launch!(architecture(grid), grid, size(grid), _set_column_field!, field, grid, profile)
     return nothing
 end
 
@@ -51,7 +55,8 @@ function ColumnEnergyThermodynamics(grid;
                                     energy_transport = ConductiveTemperatureTransport(eltype(grid)),
                                     salinity_transport = NoSalinityTransport(),
                                     shortwave_absorption = NoShortwaveAbsorption(),
-                                    heat_boundary_conditions = (top = FluxBoundary(), bottom = FluxBoundary()))
+                                    heat_boundary_conditions = (top = FluxBoundary(), bottom = FluxBoundary()),
+                                    nonlinear_solver = default_column_nonlinear_solver(eltype(grid)))
 
     fields = (internal_energy                 = CenterField(grid),
               bulk_salinity                   = CenterField(grid),
@@ -61,18 +66,23 @@ function ColumnEnergyThermodynamics(grid;
               temperature_energy_derivative   = CenterField(grid),
               temperature_salinity_derivative = CenterField(grid))
 
-    auxiliary = (thermal_conductivity          = ZFaceField(grid),
-                 effective_energy_diffusivity  = ZFaceField(grid),
-                 salinity_coupling_diffusivity = ZFaceField(grid),
-                 shortwave_flux                = ZFaceField(grid),
-                 rhs                           = CenterField(grid),
-                 lower_diagonal                = CenterField(grid),
-                 diagonal                      = CenterField(grid),
-                 upper_diagonal                = CenterField(grid),
-                 surface_temperature           = Field{Center, Center, Nothing}(grid),
-                 bottom_external_flux          = Field{Center, Center, Nothing}(grid),
-                 start_energy                  = CenterField(grid),
-                 surface_temperature_change    = Field{Center, Center, Nothing}(grid))
+    surface_fluxes = (heat        = Field{Center, Center, Nothing}(grid),
+                      conductance = Field{Center, Center, Nothing}(grid),
+                      ice_melt    = Field{Center, Center, Nothing}(grid),
+                      snow_melt   = Field{Center, Center, Nothing}(grid),
+                      residual    = Field{Center, Center, Nothing}(grid))
+
+    auxiliary = (thermal_conductivity = ZFaceField(grid),
+                 shortwave_flux       = ZFaceField(grid),
+                 rhs                  = CenterField(grid),
+                 lower_diagonal       = CenterField(grid),
+                 diagonal             = CenterField(grid),
+                 upper_diagonal       = CenterField(grid),
+                 start_energy         = CenterField(grid),
+                 previous_energy      = CenterField(grid),
+                 surface_temperature  = Field{Center, Center, Nothing}(grid),
+                 bottom_external_flux = Field{Center, Center, Nothing}(grid),
+                 surface_fluxes)
 
     solver = BatchedTridiagonalSolver(grid; auxiliary.lower_diagonal, auxiliary.diagonal, auxiliary.upper_diagonal,
                                       tridiagonal_direction = ZDirection())
@@ -82,8 +92,12 @@ function ColumnEnergyThermodynamics(grid;
     end
 
     return ColumnEnergyThermodynamics(relation, salinity_closure, energy_transport, salinity_transport, shortwave_absorption,
-                                      heat_boundary_conditions, fields, auxiliary, solver)
+                                      heat_boundary_conditions, fields, auxiliary, solver, nonlinear_solver)
 end
+
+default_column_nonlinear_solver(FT) = (maximum_iterations = 100,
+                                       relative_tolerance = max(convert(FT, 1e-8), 4eps(FT)),
+                                       relaxation = convert(FT, 1//2))
 
 """
     prescribed_salinity_enthalpy_thermodynamics(grid; salinity_profile = 0, kwargs...)

@@ -42,7 +42,9 @@ export SlabThermodynamics,
        GammaThicknessDistribution,
        effective_conductivity,
        thermal_resistance,
-       FluxFunction
+       FluxFunction,
+       LinearizedSurfaceFlux,
+       ColumnBasalHeatFlux
 
 using Adapt: Adapt
 using Oceananigans: Oceananigans, fields
@@ -221,8 +223,8 @@ include("HeatBoundaryConditions/HeatBoundaryConditions.jl")
 using Oceananigans.Fields: field, Field, Center, Face, ConstantField
 
 using .HeatBoundaryConditions: IceWaterThermalEquilibrium, MeltingConstrainedFluxBalance,
-                               RadiativeEmission, FluxFunction, PrescribedTemperature,
-                               FluxBoundary, bottom_temperature, getflux
+                               RadiativeEmission, FluxFunction, LinearizedSurfaceFlux, PrescribedTemperature,
+                               FluxBoundary, bottom_temperature, getflux, get_tracer
 
 # Enthalpy thermodynamics is not included in this module yet.
 # include("EnthalpyMethodThermodynamics.jl")
