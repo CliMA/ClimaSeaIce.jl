@@ -394,15 +394,15 @@ end
 ##### Internal stress divergence for the EVP model
 #####
 
-@inline q_over_Δyᶠᶜᶜ(i, j, k, grid, u) = @inbounds u[i, j, k] / Δyᶠᶜᶜ(i, j, k, grid)
-@inline q_over_Δxᶜᶠᶜ(i, j, k, grid, v) = @inbounds v[i, j, k] / Δxᶜᶠᶜ(i, j, k, grid)
-@inline q_over_Δxᶠᶜᶜ(i, j, k, grid, u) = @inbounds u[i, j, k] / Δxᶠᶜᶜ(i, j, k, grid)
-@inline q_over_Δyᶜᶠᶜ(i, j, k, grid, v) = @inbounds v[i, j, k] / Δyᶜᶠᶜ(i, j, k, grid)
+@inline q_over_Δyᶠᶜᶜ(i, j, k, grid, u) = @inbounds u[i, j, k] * Δy⁻¹ᶠᶜᶜ(i, j, k, grid)
+@inline q_over_Δxᶜᶠᶜ(i, j, k, grid, v) = @inbounds v[i, j, k] * Δx⁻¹ᶜᶠᶜ(i, j, k, grid)
+@inline q_over_Δxᶠᶜᶜ(i, j, k, grid, u) = @inbounds u[i, j, k] * Δx⁻¹ᶠᶜᶜ(i, j, k, grid)
+@inline q_over_Δyᶜᶠᶜ(i, j, k, grid, v) = @inbounds v[i, j, k] * Δy⁻¹ᶜᶠᶜ(i, j, k, grid)
 
-@inline ϵ̇D(i, j, k, grid, u, v) = (δxᶜᵃᵃ(i, j, k, grid, Δy_qᶠᶜᶜ, u) + δyᵃᶜᵃ(i, j, k, grid, Δx_qᶜᶠᶜ, v)) / Azᶜᶜᶜ(i, j, k, grid)
+@inline ϵ̇D(i, j, k, grid, u, v) = (δxᶜᵃᵃ(i, j, k, grid, Δy_qᶠᶜᶜ, u) + δyᵃᶜᵃ(i, j, k, grid, Δx_qᶜᶠᶜ, v)) * Az⁻¹ᶜᶜᶜ(i, j, k, grid)
 
 @inline ϵ̇T(i, j, k, grid, u, v) = (Δyᶜᶜᶜ(i, j, k, grid)^2 * δxᶜᵃᵃ(i, j, k, grid, q_over_Δyᶠᶜᶜ, u) -
-                                   Δxᶜᶜᶜ(i, j, k, grid)^2 * δyᵃᶜᵃ(i, j, k, grid, q_over_Δxᶜᶠᶜ, v)) / Azᶜᶜᶜ(i, j, k, grid)
+                                   Δxᶜᶜᶜ(i, j, k, grid)^2 * δyᵃᶜᵃ(i, j, k, grid, q_over_Δxᶜᶠᶜ, v)) * Az⁻¹ᶜᶜᶜ(i, j, k, grid)
 
 @inline wall_scaled_δyu(lbc, i, j, k, grid, u) = δyᵃᶠᵃ(i, j, k, grid, q_over_Δxᶠᶜᶜ, u)
 @inline wall_scaled_δxv(lbc, i, j, k, grid, v) = δxᶠᵃᵃ(i, j, k, grid, q_over_Δyᶜᶠᶜ, v)
@@ -423,7 +423,7 @@ end
 
 @inline ϵ̇S(i, j, k, grid, u, v, lbc) =
     (Δxᶠᶠᶜ(i, j, k, grid)^2 * wall_scaled_δyu(lbc, i, j, k, grid, u) +
-     Δyᶠᶠᶜ(i, j, k, grid)^2 * wall_scaled_δxv(lbc, i, j, k, grid, v)) / Azᶠᶠᶜ(i, j, k, grid)
+     Δyᶠᶠᶜ(i, j, k, grid)^2 * wall_scaled_δxv(lbc, i, j, k, grid, v)) * Az⁻¹ᶠᶠᶜ(i, j, k, grid)
 
 @inline strain_rate_xx(i, j, k, grid, u, v) = (ϵ̇D(i, j, k, grid, u, v) + ϵ̇T(i, j, k, grid, u, v)) / 2
 @inline strain_rate_yy(i, j, k, grid, u, v) = (ϵ̇D(i, j, k, grid, u, v) - ϵ̇T(i, j, k, grid, u, v)) / 2
