@@ -443,8 +443,8 @@ function compute_tracer_tendencies!(model::SIM, advection::IncrementalRemapping{
     h = model.ice_thickness
     hs = model.snow_thickness
 
-    u = model.velocities.u
-    v = model.velocities.v
+    u = transport_velocities(model).u
+    v = transport_velocities(model).v
 
     reconstruction = advection.reconstruction
     transports = advection.transports

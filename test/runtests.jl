@@ -46,6 +46,7 @@ if TEST_GROUP == "all" || TEST_GROUP == "timestepping"
     include("test_open_boundary_reservoir.jl")
     include("test_cubed_sphere.jl")
     include("test_cubed_sphere_transport.jl")
+    include("test_cubed_sphere_normal_velocities.jl")
 end
 
 if TEST_GROUP == "all" || TEST_GROUP == "vertical_grid"

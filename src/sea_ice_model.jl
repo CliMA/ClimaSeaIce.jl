@@ -20,7 +20,7 @@ using .SeaIceThermodynamics.HeatBoundaryConditions: flux_summary
 @inline instantiate(T::DataType) = T()
 @inline instantiate(T) = T
 
-struct SeaIceModel{GR, TD, SNT, D, TS, CL, U, T, IT, IC, SNH, ID, SND, PT, CT, SP, SB, MFX, STF, A, F, Arch} <: AbstractModel{TS, Arch}
+struct SeaIceModel{GR, TD, SNT, D, TS, CL, U, T, IT, IC, SNH, ID, SND, PT, CT, SP, SB, MFX, STF, A, F, Arch, NV} <: AbstractModel{TS, Arch}
     architecture :: Arch
     grid :: GR
     clock :: CL
@@ -50,6 +50,8 @@ struct SeaIceModel{GR, TD, SNT, D, TS, CL, U, T, IT, IC, SNH, ID, SND, PT, CT, S
     # Numerics
     timestepper :: TS
     advection :: A
+    # Velocities normal to the faces, where they differ from `velocities` (otherwise `nothing`)
+    normal_velocities :: NV
 end
 
 """
@@ -301,7 +303,8 @@ function SeaIceModel(grid;
                        sublimation,
                        mass_fluxes,
                        timestepper,
-                       advection)
+                       advection,
+                       normal_velocity_fields(grid))
 end
 
 const SIM = SeaIceModel
@@ -480,3 +483,14 @@ function Oceananigans.restore_prognostic_state!(model::SIM, state)
 end
 
 Oceananigans.restore_prognostic_state!(::SIM, ::Nothing) = nothing
+
+# The velocities that carry the ice: normal to the faces
+transport_velocities(model::SIM) = isnothing(model.normal_velocities) ? model.velocities : model.normal_velocities
+
+function update_transport_velocities!(model::SIM)
+    isnothing(model.normal_velocities) && return nothing
+    u, v = model.velocities
+    fill_horizontal_vector_halo_regions!(u, v, model.clock, Oceananigans.fields(model))
+    compute_normal_velocities!(model.normal_velocities, model.velocities)
+    return nothing
+end

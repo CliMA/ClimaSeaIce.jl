@@ -1,6 +1,7 @@
 using .SeaIceDynamics: compute_momentum_tendencies!
 
 function compute_tendencies!(model::SIM, Δt)
+    update_transport_velocities!(model)
     @apply_regionally compute_tracer_tendencies!(model, model.advection, Δt)
     compute_momentum_tendencies!(model, model.dynamics, Δt)
     return nothing
@@ -14,7 +15,7 @@ function compute_tracer_tendencies!(model::SIM, advection, Δt)
             _compute_dynamic_tracer_tendencies!,
             model.timestepper.Gⁿ,
             grid,
-            model.velocities,
+            transport_velocities(model),
             advection,
             model.ice_thickness,
             model.ice_concentration,
