@@ -144,3 +144,49 @@ end
     @test maximum_speed[1] > 0.05
     @test abs(maximum_speed[2] / maximum_speed[1] - 1) < 0.1
 end
+
+@testset "Cubed sphere sea ice: EVP momentum beside a coast on a panel edge and through the pole" begin
+    N = 16
+    # water on one side of a straight coast, within `radius` of `centre`; the wind blows toward the coast
+    basins = ((unit_vector([0.72, 0.1, 0.70]), 25, x -> x[3] ≥ abs(x[1]), unit_vector([1.0, 0.0, -1.0])),
+              (unit_vector([0.0, 0.35, 1.0]),  30, x -> x[2] ≥ 0,         [0.0, -1.0, 0.0]))
+
+    for (centre, radius, water_side, toward_coast) in basins
+        water(λ, φ) = angle_from(cartesian(λ, φ), centre) < radius && water_side(cartesian(λ, φ))
+        underlying = cubed_sphere(N)
+        grid = ImmersedBoundaryGrid(underlying, GridFittedBottom((λ, φ) -> water(λ, φ) ? -100.0 : 10.0))
+
+        wind(x) = 0.2 .* unit_vector(toward_coast .- dot(toward_coast, x) .* x)
+        τu, τv = line_mean_velocities(underlying, x -> -wind(x))
+        dynamics = SeaIceMomentumEquation(grid;
+                                          coriolis = HydrostaticSphericalCoriolis(),
+                                          rheology = ElastoViscoPlasticRheology(),
+                                          solver = SplitExplicitSolver(grid; substeps = 120),
+                                          top_momentum_stress = (; u = τu, v = τv),
+                                          bottom_momentum_stress = SemiImplicitStress())
+        model = SeaIceModel(grid; dynamics, ice_thermodynamics = nothing, timestepper = :ForwardEuler,
+                            advection = UpwindBiased(order = 1))
+        set!(model, h = (λ, φ) -> water(λ, φ) ? 2.0 : 0.0, ℵ = (λ, φ) -> water(λ, φ) ? 0.9 : 0.0)
+
+        initial_volume = ice_volume(model)
+        for n in 1:24
+            time_step!(model, 1hour)
+        end
+
+        @test abs(ice_volume(model) / initial_volume - 1) < 1e-12
+        u, v = model.velocities
+        for p in 1:6
+            g = getregion(underlying, p)
+            wet = [water(g.λᶜᶜᵃ[i, j], g.φᶜᶜᵃ[i, j]) for i in 1:N, j in 1:N]
+            h = interior(getregion(model.ice_thickness, p))[:, :, 1]
+            ℵ = interior(getregion(model.ice_concentration, p))[:, :, 1]
+            uᵖ, vᵖ = interior(getregion(u, p)), interior(getregion(v, p))
+            @test all(h .≥ 0) && all(0 .≤ ℵ .≤ 1)
+            @test all(iszero, (h .* ℵ)[.!wet])
+            @test all(isfinite, uᵖ) && all(isfinite, vᵖ)
+            # no flow through faces with land on one side
+            @test all(iszero(uᵖ[i, j, 1]) for i in 2:N, j in 1:N if wet[i-1, j] != wet[i, j])
+            @test all(iszero(vᵖ[i, j, 1]) for i in 1:N, j in 2:N if wet[i, j-1] != wet[i, j])
+        end
+    end
+end
